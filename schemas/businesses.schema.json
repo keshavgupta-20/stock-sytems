@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "symbol",
+    "fiscal_year",
+    "businesses"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "symbol": {
+      "type": "string"
+    },
+    "fiscal_year": {
+      "type": "string",
+      "pattern": "^FY[0-9]{2}$"
+    },
+    "company_summary": {
+      "type": "string"
+    },
+    "total_revenue_cr": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "total_revenue_page": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "total_revenue_prev_cr": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "total_revenue_prev_page": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "basis": {
+      "enum": [
+        "consolidated",
+        "standalone"
+      ]
+    },
+    "needs_owner": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Set only when a business cannot be placed in the sector tree with confidence: say why. The import then waits for the owner."
+    },
+    "source": {
+      "enum": [
+        "ai",
+        "owner"
+      ],
+      "description": "owner = the owner's own classification (cli.py set-sectors); new nodes are created without proposals"
+    },
+    "businesses": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "business_name",
+          "evidence_page",
+          "path",
+          "confidence"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "business_name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "reported_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revenue_cr": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "revenue_page": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "revenue_prev_cr": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "revenue_prev_page": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "profit_cr": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "evidence_page": {
+            "type": "integer"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "reason": {
+            "type": "string"
+          },
+          "path": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "level",
+                "name"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "level": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "node_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "new": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "closest": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "NEW nodes: ids of the closest existing nodes (at least 3, or all siblings if fewer)"
+                },
+                "why_not_closest": {
+                  "type": "string",
+                  "description": "NEW nodes: why none of the closest existing nodes fits"
+                }
+              }
+            }
+          },
+          "is_main_business": {
+            "type": "boolean",
+            "description": "true for the company's main business (exactly one)"
+          },
+          "revenue_basis": {
+            "enum": [
+              "external",
+              "gross",
+              "residual",
+              null
+            ],
+            "description": "external = after inter-segment eliminations; gross = before; residual = the 'Other' business: total revenue minus the other businesses, computed by the importer (no as_printed needed). It always goes to Other Businesses, never to a sector node"
+          },
+          "revenue_table": {
+            "enum": [
+              "segment_note",
+              "revenue_note",
+              "mdna",
+              "residual",
+              null
+            ],
+            "description": "Table the revenue figures come from"
+          },
+          "as_printed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "revenue_cr exactly as printed on revenue_page, e.g. '21,809.19'; a difference of printed numbers is allowed, e.g. '11,635.93 - 4,047.29'"
+          },
+          "unit_printed": {
+            "enum": [
+              "crore",
+              "lakh",
+              "million",
+              "billion",
+              "thousand",
+              "rupees",
+              null
+            ]
+          },
+          "revenue_prev_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why revenue_prev_cr is missing or not comparable"
+          }
+        }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The AI's own checks before writing the file",
+      "properties": {
+        "sum_vs_total_pct_diff": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "(sum of business revenue - total) / total * 100"
+        },
+        "brsr_mismatches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Differences between these figures and the BRSR / other tables of the report"
+        },
+        "unit_issues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Unit problems found (lakh vs crore, mixed units, unclear unit)"
+        }
+      }
+    }
+  }
+}

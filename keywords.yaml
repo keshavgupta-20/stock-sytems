@@ -1,0 +1,63 @@
+# Page-scoring keywords for src/stocksectors/extract.py (loaded at startup).
+#
+# Each group: weight (points per phrase found on a page, each phrase counted once),
+# words (lower case, no hyphens: the page text is normalised before matching, so
+# "segment-wise" matches "segment wise" and "R&D" matches "r and d"), and an
+# optional role that the selection rules use:
+#   segment         +10 only when the page also has >= 3 numeric table rows or a
+#                   single_segment phrase (a real segment note, not the policy text)
+#   single_segment  single-segment companies say so here
+#   brsr            BRSR Section A business list: always included
+#   breakdown       revenue-breakdown tables
+#   mdna            MD&A / overview headings (used by the neighbour rule)
+#   penalty         pages that mention subsidiaries/revenue but hold no business info
+# If this file is missing or broken, the copy inside extract.py is used.
+groups:
+  - role: segment
+    weight: 10
+    words: [segment information, operating segments, reportable segment, segment revenue,
+            segment wise, segment performance, segment results]
+  - role: single_segment
+    weight: 10
+    words: [ind as 108, single segment, single reportable segment, one reportable segment,
+            single operating segment, entity wide disclosures,
+            information about products and services]
+  - role: brsr
+    weight: 10
+    words: [details of business activities, products/services sold by the entity, nic code]
+  - role: breakdown
+    weight: 8
+    words: [revenue mix, revenue break up, revenue breakup, revenue contribution,
+            contribution to revenue, share in total revenue, line of business,
+            lines of business, vertical wise, division wise, divisional performance,
+            divisional revenue]
+  - role: revenue_note
+    weight: 6
+    words: [revenue from operations, disaggregation of revenue,
+            revenue from contracts with customers, product wise]
+  - role: mdna
+    weight: 6
+    words: [management discussion and analysis, business overview, company overview,
+            our businesses, business segments, business verticals, business divisions,
+            business review, product portfolio, products and services, what we do,
+            at a glance, corporate snapshot]
+  - weight: 6
+    words: [principal products, principal business activities, nature of business]
+  - weight: 4
+    words: [sale of products, sale of services]
+  - weight: 4
+    words: [subsidiaries, joint venture, form aoc 1]
+  - weight: 2
+    words: [associates]
+  - weight: 1
+    words: [manufactur, products, brands, plants, capacity]
+  - role: penalty
+    weight: -8
+    words: [key audit matter, report on the audit of, annexure b to the independent auditor,
+            reporting under clause 3, struck off, related party disclosures,
+            key managerial personnel, key management personnel, secretarial,
+            vigil mechanism, whistle blower, scope 1, air emissions,
+            investor education and protection fund, employee stock option,
+            statement of net assets and profit or loss attributable, forensic audit,
+            material accounting policies, significant accounting policies,
+            notice is hereby given, remuneration policy]

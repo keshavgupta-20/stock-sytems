@@ -1,0 +1,66 @@
+{
+  "symbol": "INDOFARM",
+  "fiscal_year": "FY26",
+  "basis": "consolidated",
+  "company_summary": "Maker of pick and carry cranes and tractors, with an NBFC subsidiary.",
+  "total_revenue_cr": null,
+  "total_revenue_page": null,
+  "total_revenue_prev_cr": null,
+  "total_revenue_prev_page": null,
+  "businesses": [
+    {
+      "business_name": "Cranes",
+      "description": "Hydraulic pick and carry cranes, 9-30 tonnes",
+      "reported_segment": "Cranes",
+      "revenue_cr": 225.05, "revenue_page": 4,
+      "revenue_prev_cr": 198.10, "revenue_prev_page": 4,
+      "profit_cr": null,
+      "evidence_page": 4, "confidence": 0.9,
+      "reason": "Largest reportable segment",
+      "path": [
+        {"level": 1, "node_id": null, "name": "Capital Goods", "new": true,
+         "description": "Machinery and equipment for industry and construction", "closest": []},
+        {"level": 2, "node_id": null, "name": "Construction & Material Handling Equipment", "new": true,
+         "description": "Cranes, loaders and similar machines", "closest": []},
+        {"level": 3, "node_id": null, "name": "Cranes", "new": true,
+         "description": "Mobile and pick and carry cranes", "closest": []}
+      ]
+    },
+    {
+      "business_name": "Tractors",
+      "description": "Farm tractors 15-110 HP",
+      "reported_segment": "Tractor",
+      "revenue_cr": 141.70, "revenue_page": 4,
+      "revenue_prev_cr": 133.20, "revenue_prev_page": 4,
+      "profit_cr": null,
+      "evidence_page": 4, "confidence": 0.9,
+      "reason": "Reportable segment",
+      "path": [
+        {"level": 1, "node_id": null, "name": "Capital Goods", "new": true,
+         "description": "Machinery and equipment for industry and construction", "closest": []},
+        {"level": 2, "node_id": null, "name": "Agricultural Machinery", "new": true,
+         "description": "Machines used in farming", "closest": []},
+        {"level": 3, "node_id": null, "name": "Tractors", "new": true,
+         "description": "Farm tractors", "closest": []}
+      ]
+    },
+    {
+      "business_name": "Equipment Finance",
+      "description": "Loans for tractors and cranes through the NBFC subsidiary",
+      "reported_segment": "NBFC",
+      "revenue_cr": 21.36, "revenue_page": 4,
+      "revenue_prev_cr": 17.40, "revenue_prev_page": 4,
+      "profit_cr": null,
+      "evidence_page": 2, "confidence": 0.8,
+      "reason": "NBFC subsidiary segment",
+      "path": [
+        {"level": 1, "node_id": null, "name": "NBFC", "new": true,
+         "description": "Non-banking finance companies", "closest": []},
+        {"level": 2, "node_id": null, "name": "Finance", "new": true,
+         "description": "Lending businesses", "closest": []},
+        {"level": 3, "node_id": null, "name": "Equipment Finance", "new": true,
+         "description": "Loans for machinery and equipment", "closest": []}
+      ]
+    }
+  ]
+}

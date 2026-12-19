@@ -1,0 +1,575 @@
+"""Stock sectors: single command-line entry point.
+
+    python cli.py init-db
+    python cli.py run --symbols INDOFARM      # fetch -> extract -> queue
+    # in VS Code: "Process the queue"
+    python cli.py import --all
+    python cli.py ui
+
+Failures stop one company-year and go to the owner as holds:
+    python cli.py holds                       # what needs you, and what to do
+    python cli.py resume SYMBOL --fy FY26     # after placing a file / fixing the extract
+    python cli.py skip SYMBOL --fy FY26
+    python cli.py set-sectors SYMBOL --fy FY26 --file my_sectors.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from stocksectors import (cleanup, companies, db, download, extract, holds,  # noqa: E402
+                          importer, pipeline, proposals, taxonomy)
+from stocksectors.config import get_config  # noqa: E402
+
+
+def _conn():
+    return db.connect(get_config().db_path)
+
+
+def _symbols(args) -> set[str] | None:
+    return {s.upper() for s in args.symbols} if getattr(args, "symbols", None) else None
+
+
+def _years(args) -> list[str]:
+    return [args.fy] if getattr(args, "fy", None) else list(get_config().years)
+
+
+def _print_holds_summary(conn) -> None:
+    report = holds.write_report(conn)
+    line = holds.summary_line(conn)
+    if line:
+        print(f"{line}. Details and fixes: {get_config().rel(report)}")
+
+
+# ------------------------------------------------------------------ commands
+def cmd_init_db(args) -> int:
+    cfg = get_config()
+    conn = _conn()
+    db.ensure_unclassified(conn)
+    if not cfg.paths.equity_list.exists():
+        print(f"ERROR: {cfg.rel(cfg.paths.equity_list)} not found. Download EQUITY_L.csv from NSE "
+              "and put it in the project folder.")
+        return 1
+    print(f"Loading {cfg.rel(cfg.paths.equity_list)} ...")
+    counts = companies.load_companies(conn, cfg.paths.equity_list, _symbols(args))
+    total = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+    print(f"Database {cfg.rel(cfg.db_path)} ready: {total} companies "
+          f"({counts['inserted']} new, {counts['updated']} updated, {counts['skipped']} skipped).")
+    return 0
+
+
+def cmd_fetch(args) -> int:
+    conn = _conn()
+    try:
+        # never waits for you: NSE fails -> Screener; both fail -> on hold, next company
+        r = download.fetch_reports(conn, _symbols(args), args.series, args.limit, args.recheck,
+                                   args.delay or 1.5)
+    except Exception as e:  # NSE unreachable before the first company
+        print(f"ERROR: could not reach NSE ({e}). Check your internet connection and run the "
+              "same command again (finished downloads are skipped).")
+        return 1
+    print("Fetch done: " + (", ".join(f"{k} {v}" for k, v in sorted(r.counts.items()))
+                            or "nothing to download"))
+    _print_holds_summary(conn)
+    return 1 if r.stopped else 0
+
+
+def _extract_targets(conn, args) -> list[tuple[str, str, str]]:
+    """(symbol, fy, why): downloaded years plus report files you added or replaced by hand;
+    with --force also every year already extracted."""
+    if args.force:
+        rows = conn.execute(
+            "SELECT c.symbol, p.fiscal_year FROM pipeline_status p JOIN companies c ON "
+            "c.id = p.company_id WHERE p.stage IN ('downloaded', 'extracted', 'needs_ocr', "
+            "'queued_ai', 'ai_done', 'imported', 'import_failed') "
+            "ORDER BY c.symbol, p.fiscal_year DESC").fetchall()
+        syms, years = _symbols(args), _years(args)
+        out = [(r["symbol"], r["fiscal_year"], "downloaded") for r in rows
+               if (not syms or r["symbol"] in syms) and r["fiscal_year"] in years]
+        have = {(s, f) for s, f, _ in out}
+        out += [t for t in holds.new_report_files(conn, syms, years) if t[:2] not in have]
+    else:
+        out = holds.extract_targets(conn, _symbols(args), _years(args))
+    return out[: args.limit] if args.limit else out
+
+
+WHY_LABEL = {"downloaded": "", "added": " [your file]", "replaced": " [your new file]",
+             "resume": " [your file, hold resumed]"}
+
+
+def cmd_extract(args) -> int:
+    conn = _conn()
+    targets = _extract_targets(conn, args)
+    counts: dict[str, int] = {}
+    for i, (sym, fy, why) in enumerate(targets, 1):
+        try:
+            stage = holds.extract_one(conn, sym, fy, why, force=args.force)
+            row = db.get_stage(conn, db.company_by_symbol(conn, sym)["id"], fy)
+            print(f"[{i}/{len(targets)}] {sym} {fy}{WHY_LABEL.get(why, '')}: {stage} "
+                  f"({row['message'] or ''})")
+        except (extract.ExtractError, holds.HoldError) as e:
+            stage = "error"
+            print(f"[{i}/{len(targets)}] ERROR {e}")
+        except Exception as e:  # corrupt PDFs etc.
+            stage = "error"
+            print(f"[{i}/{len(targets)}] ERROR {sym} {fy}: {e}. Re-download with: "
+                  f"python cli.py fetch --symbols {sym} --recheck")
+        counts[stage] = counts.get(stage, 0) + 1
+        if stage == "on_hold" and holds.pause_all():
+            print("Stopping at the first hold (holds.pause_all is true).")
+            break
+    print(f"Extracted {len(targets)} symbol-years: " +
+          (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing to do "
+           "(run python cli.py fetch first, or put a report in data/<SYMBOL>/"
+           "annual_report_<FY>.pdf)"))
+    _print_holds_summary(conn)
+    return 0
+
+
+def cmd_export_taxonomy(args) -> int:
+    conn = _conn()
+    data = taxonomy.export_taxonomy(conn)
+    print(f"Wrote {get_config().rel(get_config().paths.taxonomy_export)}: {len(data['nodes'])} "
+          f"nodes, {len(data['pending_proposals'])} pending proposals.")
+    return 0
+
+
+def cmd_queue(args) -> int:
+    conn = _conn()
+    cmd_export_taxonomy(args)
+    added = pipeline.build_queue(conn, args.limit or 10, _symbols(args), args.fy)
+    for line in added:
+        print(f"  queued {line}")
+    total = len(pipeline.read_queue())
+    if total:
+        print(f"\nNow tell Claude in VS Code:\n\n    {pipeline.VSCODE_INSTRUCTION}\n\n"
+              f"then run: python cli.py import --all")
+    print(f"Queue: {len(added)} added, {total} lines in {get_config().rel(get_config().paths.queue)}.")
+    return 0
+
+
+def cmd_import(args) -> int:
+    conn = _conn()
+    pipeline.mark_ai_done(conn)
+    syms = None if args.all else _symbols(args)
+    files = importer.files_to_import(conn, syms, args.fy, include_imported=bool(syms))
+    if args.limit:
+        files = files[: args.limit]
+    ok = failed = 0
+    for i, path in enumerate(files, 1):
+        r = importer.import_file(conn, path, replace_manual=args.replace_manual)
+        print(f"[{i}/{len(files)}] {r.summary()}")
+        for msg in r.alerts + r.warnings:
+            print(f"      - {msg}")
+        if r.status == "imported":
+            ok += 1
+        else:
+            failed += 1
+            if r.status == "on_hold" and holds.pause_all():
+                print("Stopping at the first hold (holds.pause_all is true).")
+                break
+    pending = conn.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0]
+    print(f"Imported {ok} files, {failed} not imported, {pending} proposals pending "
+          f"(review: python cli.py proposals or python cli.py ui).")
+    _print_holds_summary(conn)
+    return 1 if failed else 0
+
+
+def cmd_proposals(args) -> int:
+    conn = _conn()
+    rows = conn.execute("SELECT p.*, c.symbol FROM proposals p LEFT JOIN companies c ON "
+                        "c.id = p.company_id WHERE p.status = 'pending' ORDER BY "
+                        "p.proposed_level, p.id").fetchall()
+    for p in rows:
+        path = " > ".join(taxonomy.proposal_path(conn, p["id"]))
+        ready = "ready" if p["parent_proposal_id"] is None else \
+            f"waiting for #{p['parent_proposal_id']}"
+        closest = ", ".join(f"{c['path']} ({c['score']})"
+                            for c in json.loads(p["closest_matches"] or "[]"))
+        print(f"#{p['id']:<5} L{p['proposed_level']} {path}  [{ready}]")
+        print(f"       {p['description'] or ''} | from {p['symbol']} {p['fiscal_year']} "
+              f"p.{p['evidence_page']} | closest: {closest or '-'}")
+    print(f"{len(rows)} pending proposals. Decide with: approve ID | reject ID | "
+          f"rename ID \"Name\" | merge ID NODE_ID")
+    return 0
+
+
+def _decide(fn, label: str, *fn_args) -> int:
+    conn = _conn()
+    try:
+        result = fn(conn, *fn_args)
+    except proposals.ProposalError as e:
+        print(f"ERROR: {e}")
+        return 1
+    print(f"Proposal #{fn_args[0]} {label} (result: {result}).")
+    return 0
+
+
+def cmd_approve(args) -> int:
+    return _decide(proposals.approve, "approved, node", args.id)
+
+
+def cmd_reject(args) -> int:
+    return _decide(proposals.reject, "rejected, proposals rejected", args.id)
+
+
+def cmd_rename(args) -> int:
+    return _decide(proposals.rename, "approved with new name, node", args.id, args.name)
+
+
+def cmd_merge(args) -> int:
+    return _decide(proposals.merge, "merged into node", args.id, args.node_id)
+
+
+def cmd_status(args) -> int:
+    conn = _conn()
+    for fy in _years(args):
+        counts = pipeline.stage_counts(conn, fy)
+        print(f"{fy}: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v))
+    pending = conn.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0]
+    errors = conn.execute(
+        "SELECT c.symbol, p.fiscal_year, p.stage, p.message FROM pipeline_status p JOIN "
+        "companies c ON c.id = p.company_id WHERE p.stage IN ('import_failed', 'needs_ocr') "
+        "OR p.message LIKE 'Download error%' ORDER BY p.updated_at DESC LIMIT 10").fetchall()
+    if errors:
+        print("Last errors:")
+        for e in errors:
+            print(f"  {e['symbol']} {e['fiscal_year']} {e['stage']}: {e['message']}")
+    companies_n = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+    print(f"{companies_n} companies, {pending} pending proposals, {len(pipeline.read_queue())} "
+          f"lines in queue.")
+    _print_holds_summary(conn)
+    return 0
+
+
+def cmd_run(args) -> int:
+    if not args.symbols:
+        print("ERROR: run needs --symbols, e.g. python cli.py run --symbols INDOFARM")
+        return 1
+    args.series, args.recheck, args.delay, args.force = None, False, None, False
+    args.no_ask = getattr(args, "no_ask", False)
+    cmd_fetch(args)
+    cmd_extract(args)
+    return cmd_queue(args)
+
+
+def cmd_cleanup(args) -> int:
+    conn = _conn()
+    result = cleanup.cleanup(conn, _symbols(args), dry_run=args.dry_run)
+    for path in result.files:
+        print(f"  {'would delete' if args.dry_run else 'deleted'} {get_config().rel(path)}")
+    for reason in result.skipped:
+        print(f"  kept: {reason}")
+    verb = "Would delete" if args.dry_run else "Deleted"
+    print(f"{verb} {len(result.files)} files, {'would free' if args.dry_run else 'freed'} "
+          f"{result.mb} MB.")
+    return 0
+
+
+def cmd_ui(args) -> int:
+    """Web UI: React (web/) served by Express (server/), backend FastAPI (api/).
+
+    Installs the npm packages and builds the React app the first time (or with --build).
+    --streamlit starts the old Streamlit UI instead.
+    """
+    if args.streamlit:
+        return subprocess.call([sys.executable, "-m", "streamlit", "run", str(ROOT / "app.py")],
+                               cwd=str(ROOT))
+    import shutil
+    npm = shutil.which("npm")
+    node = shutil.which("node")
+    if not npm or not node:
+        print("Node.js 18+ is needed for the web UI (https://nodejs.org). "
+              "Or run the old UI: python cli.py ui --streamlit")
+        return 1
+    for folder in (ROOT / "server", ROOT / "web"):
+        if not (folder / "node_modules").exists():
+            print(f"Installing npm packages in {folder.name}/ (once)...")
+            if subprocess.call([npm, "install", "--no-audit", "--no-fund"], cwd=str(folder)):
+                return 1
+    if args.build or not (ROOT / "web" / "dist" / "index.html").exists():
+        print("Building the React app...")
+        if subprocess.call([npm, "run", "build"], cwd=str(ROOT / "web")):
+            return 1
+    env = dict(os.environ, PORT=str(args.port), PYTHON=sys.executable)
+    print(f"Open http://localhost:{args.port}  (Ctrl+C to stop)")
+    try:
+        return subprocess.call([node, str(ROOT / "server" / "index.js")], cwd=str(ROOT), env=env)
+    except KeyboardInterrupt:
+        return 0
+
+
+def cmd_attach_report(args) -> int:
+    from stocksectors import manual
+    conn = _conn()
+    files = []
+    for f in args.files:
+        path = Path(f)
+        if not path.is_file():
+            print(f"ERROR: {f} not found.")
+            return 1
+        files.append((path.name, path.read_bytes()))
+    try:
+        r = manual.attach_report(conn, args.symbol, args.fy_pos, files,
+                                 run_extract=not args.no_extract)
+    except manual.ManualReportError as e:
+        print(f"ERROR: {e}")
+        return 1
+    cfg = get_config()
+    print(f"{r.symbol} {r.fy}: saved {', '.join(cfg.rel(t) for t in r.files)} ({r.pages} pages)")
+    for old in r.replaced:
+        print(f"  previous file kept as {cfg.rel(old)}")
+    print(f"  stage: {r.stage} ({r.message})")
+    if r.stage == "extracted":
+        print(f"  next: python cli.py queue --symbols {r.symbol} --fy {r.fy}, then tell Claude: "
+              f"{pipeline.VSCODE_INSTRUCTION}")
+    return 0 if r.stage in ("extracted", "downloaded") else 1
+
+
+def cmd_needs_input(args) -> int:
+    from stocksectors import manual
+    rows = manual.needs_input(_conn(), getattr(args, "fy", None))
+    if not rows:
+        print("Nothing needs your input.")
+        return 0
+    for r in rows:
+        print(f"  {r['symbol']:<12} {r['fy']}  {r['problem']:<22} {r['message'] or ''}")
+    print(f"{len(rows)} company-years need a report from you. Download the PDF yourself, then: "
+          "python cli.py attach-report SYMBOL FY FILE.pdf")
+    return 0
+
+
+def cmd_report(args) -> int:
+    from stocksectors import report
+    cfg = get_config()
+    fy = args.fy or cfg.years[0]
+    conn = _conn()
+    out = Path(args.out or f"sector_report_{fy}.{'csv' if args.csv else 'xlsx'}")
+    if args.csv:
+        report.businesses(conn, fy).to_csv(out, index=False, encoding="utf-8-sig")
+    else:
+        out.write_bytes(report.to_excel(conn, fy))
+    biz = report.businesses(conn, fy)
+    print(f"Wrote {out}: {biz['Symbol'].nunique() if not biz.empty else 0} companies, "
+          f"{len(biz)} businesses ({fy}).")
+    return 0
+
+
+def cmd_pages(args) -> int:
+    """Search the full report PDF, and add pages to pages_<FY>.txt."""
+    try:
+        if args.find:
+            hits = extract.find_pages(args.symbol, args.fy_pos, args.find)
+            included = extract.pages_included(
+                get_config().paths.data / args.symbol.upper() / f"pages_{args.fy_pos}.txt")
+            for n, snippet in hits:
+                mark = "  (already included)" if n in included else ""
+                print(f"PAGE {n}{mark}: ...{snippet}...")
+            if not hits:
+                print("No page matches.")
+        if args.add:
+            added = extract.add_pages(args.symbol, args.fy_pos, args.add)
+            print(f"Added pages {added or 'none (already included or out of range)'} to "
+                  f"pages_{args.fy_pos}.txt")
+    except extract.ExtractError as e:
+        print(f"ERROR: {e}")
+        return 1
+    return 0
+
+
+def cmd_holds(args) -> int:
+    conn = _conn()
+    for item in holds.hold_stuck(conn, min_age_minutes=10):   # fetch stopped or crashed earlier
+        print(f"{item}: download did not finish -> on hold (download_interrupted)")
+    rows = holds.list_holds(conn, args.status, args.symbol)
+    for h in rows:
+        print(f"#{h['id']:<4} {h['symbol']:<12} {h['fy']}  {h['step']:<9} attempt {h['attempt']}  "
+              f"{h['status']:<13} {h['reason']}")
+        if h["detail"]:
+            print(f"      {h['detail']}")
+        if h["status"] in holds.OPEN:
+            print(f"      action: {h['action_needed']}")
+        if h["owner_note"]:
+            print(f"      note: {h['owner_note']}")
+    label = args.status or "open"
+    report = holds.write_report(conn)
+    print(f"{len(rows)} {label} holds." + ("" if rows else " Nothing needs you.") +
+          f" Report with fixes: {get_config().rel(report)}")
+    return 0
+
+
+def _hold_years(conn, symbol: str, fy: str | None) -> list[str]:
+    if fy:
+        return [fy]
+    return sorted({h["fy"] for h in holds.list_holds(conn, symbol=symbol)}, reverse=True)
+
+
+def cmd_resume(args) -> int:
+    conn = _conn()
+    years = _hold_years(conn, args.symbol, args.fy)
+    if not years:
+        print(f"ERROR: {args.symbol.upper()} has no open hold. See: python cli.py holds")
+        return 1
+    code = 0
+    for fy in years:
+        try:
+            r = holds.resume(conn, args.symbol, fy, force=args.force, note=args.note)
+        except (holds.HoldError, extract.ExtractError) as e:
+            print(f"ERROR: {e}")
+            code = 1
+            continue
+        print(f"{r.symbol} {r.fy}: {r.stage}. {r.message}")
+        if r.stage == "on_hold":
+            code = 1
+    _print_holds_summary(conn)
+    return code
+
+
+def cmd_recheck(args) -> int:
+    from stocksectors import ocr
+    if not ocr.available():
+        print(f"ERROR: {ocr.unavailable_reason()}")
+        return 1
+    conn = _conn()
+    symbols = {s.upper() for s in args.symbols} if args.symbols else None
+    print("Re-checking held reports with OCR (only reports with scanned pages not read yet)...")
+    done = holds.recheck_with_ocr(
+        conn, symbols, on_item=lambda s, f, st: print(f"  {s} {f}: {st}", flush=True))
+    if not done:
+        print("Nothing to re-check: no held report has unread scanned pages.")
+    _print_holds_summary(conn)
+    return 0
+
+
+def cmd_skip(args) -> int:
+    conn = _conn()
+    try:
+        h = holds.skip(conn, args.symbol, args.fy, args.note)
+    except holds.HoldError as e:
+        print(f"ERROR: {e}")
+        return 1
+    print(f"{args.symbol.upper()} {args.fy}: hold #{h['id']} closed; this company-year is "
+          "left out (stage skipped).")
+    return 0
+
+
+def cmd_set_sectors(args) -> int:
+    conn = _conn()
+    try:
+        r = holds.set_sectors(conn, args.symbol, args.fy, Path(args.file))
+    except holds.HoldError as e:
+        print(f"ERROR: {e}")
+        return 1
+    print(r.summary())
+    for msg in r.alerts + r.warnings:
+        print(f"      - {msg}")
+    return 0 if r.status == "imported" else 1
+
+
+# ------------------------------------------------------------------ parser
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Stock sector classifier",
+                                formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def add(name: str, fn, help_text: str, common: bool = True) -> argparse.ArgumentParser:
+        sp = sub.add_parser(name, help=help_text)
+        sp.set_defaults(fn=fn)
+        if common:
+            sp.add_argument("--symbols", nargs="*", help="only these NSE symbols")
+            sp.add_argument("--limit", type=int, help="at most N items")
+            sp.add_argument("--fy", help="one fiscal year, e.g. FY26")
+        return sp
+
+    add("init-db", cmd_init_db, "create the database and load EQUITY_L.csv")
+    sp = add("fetch", cmd_fetch, "download reports and sync data/manifest.csv")
+    sp.add_argument("--series", nargs="*")
+    sp.add_argument("--recheck", action="store_true", help="ask NSE again and re-download")
+    sp.add_argument("--delay", type=float)
+    sp.add_argument("--no-ask", action="store_true",
+                    help="kept for old scripts; fetch never pauses to ask any more")
+    add("extract", cmd_extract, "extract pages for downloaded reports").add_argument(
+        "--force", action="store_true")
+    add("export-taxonomy", cmd_export_taxonomy, "write taxonomy.json", common=False)
+    add("queue", cmd_queue, "export taxonomy and fill queue.txt for the AI step")
+    sp = add("import", cmd_import, "import businesses_<FY>.json files")
+    sp.add_argument("--all", action="store_true")
+    sp.add_argument("--replace-manual", action="store_true",
+                    help="replace links that were edited by hand")
+    add("proposals", cmd_proposals, "list pending proposals", common=False)
+    add("approve", cmd_approve, "approve a proposal", common=False).add_argument("id", type=int)
+    add("reject", cmd_reject, "reject a proposal (and its children)", common=False).add_argument(
+        "id", type=int)
+    sp = add("rename", cmd_rename, "approve a proposal with another name", common=False)
+    sp.add_argument("id", type=int)
+    sp.add_argument("name")
+    sp = add("merge", cmd_merge, "merge a proposal into an existing node", common=False)
+    sp.add_argument("id", type=int)
+    sp.add_argument("node_id", type=int)
+    add("status", cmd_status, "pipeline counts, pending proposals, last errors")
+    add("run", cmd_run, "fetch -> extract -> queue for some symbols")
+    add("cleanup", cmd_cleanup, "delete reports that are safely imported").add_argument(
+        "--dry-run", action="store_true")
+    sp = add("attach-report", cmd_attach_report,
+             "add an annual report PDF by hand (several files = parts in order)", common=False)
+    sp.add_argument("symbol")
+    sp.add_argument("fy_pos", metavar="FY")
+    sp.add_argument("files", nargs="+", metavar="FILE")
+    sp.add_argument("--no-extract", action="store_true", help="only save; extract later")
+    add("needs-input", cmd_needs_input, "list company-years that need a report from you",
+        common=False).add_argument("--fy")
+    sp = add("report", cmd_report, "write the sector report (Excel, or --csv)", common=False)
+    sp.add_argument("--fy")
+    sp.add_argument("--out", help="file name (default sector_report_<FY>.xlsx)")
+    sp.add_argument("--csv", action="store_true", help="Businesses sheet only, as CSV")
+    sp = add("pages", cmd_pages, "search the full report PDF / add pages to pages_<FY>.txt",
+             common=False)
+    sp.add_argument("symbol")
+    sp.add_argument("fy_pos", metavar="FY")
+    sp.add_argument("--find", help="regex to search for, e.g. \"API|FDF\"")
+    sp.add_argument("--add", nargs="*", type=int, help="page numbers to append")
+    sp = add("holds", cmd_holds, "list company-years waiting for you (failures)", common=False)
+    sp.add_argument("--status", choices=["waiting_owner", "blocked", "retrying", "resolved",
+                                         "skipped"])
+    sp.add_argument("--symbol")
+    sp = add("resume", cmd_resume, "run a held company-year again from the failed step",
+             common=False)
+    sp.add_argument("symbol")
+    sp.add_argument("--fy", help="fiscal year (default: every open hold of the symbol)")
+    sp.add_argument("--force", action="store_true", help="continue past the failed check")
+    sp.add_argument("--note", help="your note, stored on the hold")
+    sp = add("recheck", cmd_recheck, "check held scanned reports again with OCR", common=False)
+    sp.add_argument("--symbols", nargs="*", help="only these symbols (default: every hold)")
+    sp = add("skip", cmd_skip, "close a hold and leave the company-year out", common=False)
+    sp.add_argument("symbol")
+    sp.add_argument("--fy", required=True)
+    sp.add_argument("--note")
+    sp = add("set-sectors", cmd_set_sectors,
+             "import your own classification (businesses_<FY>.json format)", common=False)
+    sp.add_argument("symbol")
+    sp.add_argument("--fy", required=True)
+    sp.add_argument("--file", required=True, help="JSON with businesses: name and path")
+    sp = add("ui", cmd_ui, "start the web UI (React + Express + FastAPI)", common=False)
+    sp.add_argument("--port", type=int, default=3000)
+    sp.add_argument("--build", action="store_true", help="rebuild the React app first")
+    sp.add_argument("--streamlit", action="store_true", help="start the old Streamlit UI")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    return args.fn(args) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

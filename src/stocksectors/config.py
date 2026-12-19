@@ -1,0 +1,137 @@
+"""Load config.yaml into an attribute-style object.
+
+All modules call :func:`get_config` at call time. Tests (and the demo UI) can
+replace the active config with :func:`set_config`. The environment variable
+``STOCKSECTORS_DB`` overrides ``paths.db`` (used for the demo database).
+"""
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import yaml
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_PATH = PROJECT_ROOT / "schemas" / "businesses.schema.json"
+
+DEFAULTS: dict[str, Any] = {
+    "paths": {
+        "db": "db/sectors.db",
+        "data": "data",
+        "equity_list": "EQUITY_L.csv",
+        "taxonomy_export": "taxonomy.json",
+        "queue": "queue.txt",
+        "holds_report": "holds_report.md",
+    },
+    "years": ["FY26", "FY25"],
+    "exclude_symbols": [],   # never loaded, fetched or shown (e.g. suspended by NSE)
+    "extract": {"max_tokens": 15000, "max_pages": 25, "min_chars_per_page": 200},
+    "shares": {"primary_min": 40, "secondary_min": 10, "sum_tolerance": 5,
+               "coverage_min": 50, "over_100_pct": 102, "verify_tolerance_pct": 0.5},
+    "matching": {"similar_threshold": 85, "closest_count": 3},
+    "taxonomy": {"other_max_pct": 2, "max_depth": 3, "closest_required": 3},
+    "alerts": {"share_move_points": 15},
+    "growth": {"basis_preference": "consolidated", "prev_min_pct": 5,
+               "min_pct": -80, "max_pct": 200},
+    "cleanup": {"auto_after_import": True, "wait_for_approvals": False},
+    "xbrl": {"enabled": False},
+    "download": {"retries": 3, "backoff_seconds": [10, 60, 300], "ask_after_seconds": 70,
+                 "screener_fallback": True, "screener_delay": 4},
+    "validate": {"min_pages_main": 60, "min_pages_sme": 30, "min_ratio_vs_other_year": 0.5,
+                 "min_text_pages_share": 0.7},
+    "holds": {"pause_all": False, "hold_on_unreconciled": True},
+    # scanned pages are read with Tesseract (tessdata "" = find the usual install folder)
+    "ocr": {"enabled": True, "tessdata": "", "language": "eng", "dpi": 400, "workers": 4,
+            "pictures": True, "picture_min_share": 0.1},
+}
+
+
+class Config(SimpleNamespace):
+    """Nested settings; ``paths`` values are absolute :class:`Path` objects."""
+
+    root: Path
+
+    @property
+    def db_path(self) -> Path:
+        """Database path, honouring the STOCKSECTORS_DB environment variable."""
+        env = os.environ.get("STOCKSECTORS_DB")
+        if env:
+            p = Path(env)
+            return p if p.is_absolute() else self.root / p
+        return self.paths.db
+
+    def rel(self, path: Path | str) -> str:
+        """Path relative to the project root as a forward-slash string (for display/storage)."""
+        p = Path(path)
+        try:
+            return p.resolve().relative_to(self.root.resolve()).as_posix()
+        except ValueError:
+            return p.as_posix()
+
+    def abs(self, path: Path | str) -> Path:
+        """Resolve a stored (possibly relative, possibly backslashed) path against the root."""
+        p = Path(str(path).replace("\\", "/"))
+        return p if p.is_absolute() else self.root / p
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _ns(d: Any) -> Any:
+    if isinstance(d, dict):
+        return SimpleNamespace(**{k: _ns(v) for k, v in d.items()})
+    return d
+
+
+def make_config(overrides: dict | None = None, root: Path | None = None,
+                yaml_path: Path | None = None) -> Config:
+    """Build a Config from defaults, an optional YAML file and optional overrides."""
+    data = copy.deepcopy(DEFAULTS)
+    if yaml_path and Path(yaml_path).exists():
+        with open(yaml_path, encoding="utf-8") as f:
+            data = _merge(data, yaml.safe_load(f) or {})
+    data = _merge(data, overrides or {})
+    root = Path(root or (Path(yaml_path).parent if yaml_path else PROJECT_ROOT)).resolve()
+    cfg = Config(**{k: _ns(v) for k, v in data.items()})
+    cfg.root = root
+    for key, value in vars(cfg.paths).items():
+        p = Path(value)
+        setattr(cfg.paths, key, p if p.is_absolute() else root / p)
+    return cfg
+
+
+_active: Config | None = None
+
+
+def get_config() -> Config:
+    """Return the active config, loading PROJECT_ROOT/config.yaml on first use."""
+    global _active
+    if _active is None:
+        _active = make_config(yaml_path=PROJECT_ROOT / "config.yaml")
+    return _active
+
+
+def set_config(cfg: Config | None) -> None:
+    """Replace the active config (None = reload from config.yaml next time)."""
+    global _active
+    _active = cfg
+
+
+def fy_shift(fy: str, delta: int) -> str:
+    """'FY26', -1 -> 'FY25'."""
+    return f"FY{int(fy[2:]) + delta:02d}"
+
+
+def fy_end_date(fy: str) -> str:
+    """'FY26' -> '2026-03-31'."""
+    return f"20{fy[2:]}-03-31"

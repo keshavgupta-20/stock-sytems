@@ -1,0 +1,15 @@
+{
+  "name": "stocksectors-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Express gateway: serves the React UI and proxies /api to the FastAPI backend",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "http-proxy-middleware": "^3.0.3"
+  }
+}

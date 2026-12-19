@@ -1,0 +1,54 @@
+"""Build step 1-2: schema, companies, manifest sync."""
+from pathlib import Path
+
+from conftest import ROOT, add_company
+from stocksectors import companies, db, pipeline
+
+
+def test_tables_created(conn):
+    names = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"schema_version", "companies", "pipeline_status", "taxonomy_nodes", "node_aliases",
+            "proposals", "company_links", "company_financials", "notes",
+            "segment_facts"} <= names
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert db.unclassified_id(conn) is not None
+
+
+def test_load_equity_list(conn):
+    counts = companies.load_companies(conn, ROOT / "EQUITY_L.csv")
+    total = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+    assert total == 2651 and counts["inserted"] == 2651
+    row = db.company_by_symbol(conn, "INDOFARM")
+    assert row["isin"] == "INE622H01018" and row["listing_date"] == "2025-01-07"
+    again = companies.load_companies(conn, ROOT / "EQUITY_L.csv")
+    assert again["updated"] == 2651
+    assert conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0] == 2651
+
+
+def test_node_helpers(conn):
+    a = conn.execute("INSERT INTO taxonomy_nodes (parent_id, name, level) VALUES (NULL,'NBFC',1)").lastrowid
+    b = conn.execute("INSERT INTO taxonomy_nodes (parent_id, name, level) VALUES (?, 'Finance', 2)", (a,)).lastrowid
+    conn.execute("INSERT INTO node_aliases (node_id, alias) VALUES (?, 'Lending')", (b,))
+    assert db.node_path(conn, b) == ["NBFC", "Finance"]
+    assert db.find_node_by_path(conn, ["nbfc", "LENDING"]) == b
+    assert set(db.subtree_ids(conn, a)) == {a, b}
+    assert [r["name"] for r in db.children(conn, None)] == ["NBFC"]
+
+
+def test_sync_manifest(conn, cfg):
+    cid = add_company(conn, "INDOFARM")
+    add_company(conn, "NEWCO")
+    (cfg.paths.data / "manifest.csv").write_text(
+        "symbol,company,fy,status,url,path,size_mb,broadcast,checked_at,error\n"
+        "INDOFARM,Indo,FY26,downloaded,http://x/a.pdf,data\\INDOFARM\\annual_report_FY26.pdf,1,,,\n"
+        "NEWCO,New,FY25,not_filed,,,,,,\n", encoding="utf-8")
+    counts = pipeline.sync_manifest(conn)
+    assert counts["downloaded"] == 1 and counts["not_filed"] == 1
+    row = db.get_stage(conn, cid, "FY26")
+    assert row["stage"] == "downloaded"
+    assert row["report_path"] == "data/INDOFARM/annual_report_FY26.pdf"
+    # a later stage is not pushed back by a re-sync
+    db.set_stage(conn, cid, "FY26", "extracted")
+    pipeline.sync_manifest(conn)
+    assert db.get_stage(conn, cid, "FY26")["stage"] == "extracted"
+    assert pipeline.nse_url("INDOFARM", "FY26") == "http://x/a.pdf"

@@ -1,0 +1,26 @@
+{
+  "symbol": "NBFCCO",
+  "fiscal_year": "FY26",
+  "basis": "consolidated",
+  "company_summary": "Retail lender focused on two-wheeler loans.",
+  "total_revenue_cr": null,
+  "total_revenue_page": null,
+  "businesses": [
+    {
+      "business_name": "Two-Wheeler Loans",
+      "description": "Loans for motorcycles and scooters",
+      "reported_segment": null,
+      "revenue_cr": null, "revenue_page": null, "profit_cr": null,
+      "evidence_page": 3, "confidence": 0.85,
+      "reason": "Company reports a two-wheeler loan book",
+      "path": [
+        {"level": 1, "node_id": null, "name": "NBFC", "new": true,
+         "description": "Non-banking finance companies", "closest": []},
+        {"level": 2, "node_id": null, "name": "Finance", "new": true,
+         "description": "Lending businesses", "closest": []},
+        {"level": 3, "node_id": null, "name": "Two-Wheeler Finance", "new": true,
+         "description": "Loans for two-wheelers", "closest": []}
+      ]
+    }
+  ]
+}

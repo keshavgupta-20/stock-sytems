@@ -1,0 +1,65 @@
+paths:
+  db: db/sectors.db
+  data: data
+  equity_list: EQUITY_L.csv
+  taxonomy_export: taxonomy.json
+  queue: queue.txt
+  holds_report: holds_report.md   # rewritten after every step: what is failing and how to fix it
+years: [FY26, FY25]            # FY26 = annual report 2025-2026
+exclude_symbols:               # left out everywhere: init-db does not load them, fetch skips them
+  - AGSTRA                     # AGS Transact Technologies: suspended by NSE (series BZ)
+extract:
+  max_tokens: 15000            # budget for one pages_FYxx.txt (1 token ~ 4 characters)
+  max_pages: 25
+  min_chars_per_page: 200      # below this on most pages -> scanned PDF, flag needs_ocr
+shares:
+  primary_min: 40              # share >= 40 or largest -> Primary
+  secondary_min: 10            # 10 to <40 -> Secondary, below 10 -> Minor
+  sum_tolerance: 5             # shares must total 100 +/- 5 when all revenues known
+  coverage_min: 50             # known shares below this -> incomplete_revenue; Primary = is_main_business
+  over_100_pct: 102            # shares totalling more than this -> shares_over_100
+  verify_tolerance_pct: 0.5    # as_printed converted must match revenue_cr within this
+taxonomy:
+  other_max_pct: 2             # a business under this % of company revenue goes to the company's
+                               # "Other businesses" bucket, never to a sector node
+  max_depth: 3                 # Sector > Industry > Sub-industry; deeper new levels are refused
+  closest_required: 3          # a NEW node must list this many closest existing nodes + why_not_closest
+matching:
+  similar_threshold: 85        # rapidfuzz score: warn that a proposal looks like an existing node
+  closest_count: 3
+alerts:
+  share_move_points: 15        # flag if a share moves more than this between years
+growth:
+  basis_preference: consolidated
+  prev_min_pct: 5              # previous year below 5% of current -> growth not_comparable
+  min_pct: -80                 # growth outside min_pct..max_pct -> not_comparable
+  max_pct: 200
+cleanup:
+  auto_after_import: false     # delete the annual report once its import succeeds
+  wait_for_approvals: false    # true = keep the PDF until all its proposals are decided
+xbrl:
+  enabled: false
+download:                      # Module 11: verified downloads
+  retries: 3                   # attempts per report file; then a download_failed hold
+  backoff_seconds: [10, 60, 300]   # wait before attempt 2, 3, ... (fresh NSE session each time)
+  ask_after_seconds: 70        # only for code that passes an ask function; cli fetch and
+                               # the web UI never ask: a failure goes on hold, the run goes on
+  screener_fallback: true      # NSE failed (not filed, blocked, bad file) -> try Screener
+                               # (screener_reports.py); both failed -> hold, next company
+  screener_delay: 4            # seconds between Screener requests (be polite; personal use)
+validate:                      # Module 11: checks on the PDF before extracting
+  min_pages_main: 60
+  min_pages_sme: 30
+  min_ratio_vs_other_year: 0.5
+  min_text_pages_share: 0.7
+ocr:                           # scanned pages: read with Tesseract OCR before the checks
+  enabled: true                #   false = never OCR (scanned reports go on hold as needs_ocr)
+  tessdata: ""                 #   "" = TESSDATA_PREFIX or C:/Program Files/Tesseract-OCR/tessdata
+  language: eng
+  dpi: 400
+  workers: 4                   #   pages read in parallel
+  pictures: true               #   also read text inside pictures on text pages (charts, tables as images)
+  picture_min_share: 0.1       #   only pages whose pictures cover at least 10% of the page
+holds:
+  pause_all: false             # true = stop the whole run at the first hold
+  hold_on_unreconciled: true   # business revenues not adding up to the total -> classify hold

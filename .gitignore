@@ -1,0 +1,44 @@
+# --- Data (large, re-creatable or private) ---
+# Annual report PDFs, extracted pages, OCR caches, business JSON files, manifests
+data/
+# SQLite database with all results (back it up separately)
+db/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+backups/
+logs/
+*.log
+screener_test/
+
+# Run-time working files
+queue.txt
+holds_report.md
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# --- Node / web ---
+node_modules/
+web/dist/
+
+# --- Editor and OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Secrets ---
+.env
+.env.*
+.claude/settings.local.json
+
+# Old backup copies
+*.bak

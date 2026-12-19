@@ -1,0 +1,1722 @@
+{
+  "exported_at": "2026-12-19T19:00:57",
+  "nodes": [
+    {
+      "id": 136,
+      "parent_id": null,
+      "level": 1,
+      "name": "Automobiles and Auto Components",
+      "path": "Automobiles and Auto Components",
+      "description": "Vehicles and the parts that go into them",
+      "aliases": []
+    },
+    {
+      "id": 137,
+      "parent_id": 136,
+      "level": 2,
+      "name": "Auto Components",
+      "path": "Automobiles and Auto Components > Auto Components",
+      "description": "Parts and systems supplied to vehicle makers and the replacement market",
+      "aliases": []
+    },
+    {
+      "id": 193,
+      "parent_id": 137,
+      "level": 3,
+      "name": "Body and Structural Components",
+      "path": "Automobiles and Auto Components > Auto Components > Body and Structural Components",
+      "description": "Pressed sheet-metal parts, sub-assemblies and structural components for vehicles",
+      "aliases": []
+    },
+    {
+      "id": 138,
+      "parent_id": 137,
+      "level": 3,
+      "name": "Driveline Components",
+      "path": "Automobiles and Auto Components > Auto Components > Driveline Components",
+      "description": "Propeller shafts, drive shafts, axles, gears and other power-transmission parts",
+      "aliases": []
+    },
+    {
+      "id": 194,
+      "parent_id": 136,
+      "level": 2,
+      "name": "Commercial Vehicles",
+      "path": "Automobiles and Auto Components > Commercial Vehicles",
+      "description": "Trucks, buses and other commercial vehicles and their bodies",
+      "aliases": []
+    },
+    {
+      "id": 195,
+      "parent_id": 194,
+      "level": 3,
+      "name": "Buses and Bus Bodies",
+      "path": "Automobiles and Auto Components > Commercial Vehicles > Buses and Bus Bodies",
+      "description": "Buses, coaches and bus bodies built on vehicle chassis",
+      "aliases": []
+    },
+    {
+      "id": 102,
+      "parent_id": null,
+      "level": 1,
+      "name": "Building Materials",
+      "path": "Building Materials",
+      "description": "Cement, concrete, tiles, pipes and other materials used to construct buildings and infrastructure",
+      "aliases": []
+    },
+    {
+      "id": 162,
+      "parent_id": 102,
+      "level": 2,
+      "name": "Cement",
+      "path": "Building Materials > Cement",
+      "description": "Making clinker and cement from limestone",
+      "aliases": []
+    },
+    {
+      "id": 163,
+      "parent_id": 162,
+      "level": 3,
+      "name": "Grey Cement",
+      "path": "Building Materials > Cement > Grey Cement",
+      "description": "Ordinary portland, blended and premium grey cement sold in bags and bulk",
+      "aliases": []
+    },
+    {
+      "id": 164,
+      "parent_id": 102,
+      "level": 2,
+      "name": "Concrete Products",
+      "path": "Building Materials > Concrete Products",
+      "description": "Ready mix concrete, precast and other concrete products",
+      "aliases": []
+    },
+    {
+      "id": 165,
+      "parent_id": 164,
+      "level": 3,
+      "name": "Ready Mix Concrete",
+      "path": "Building Materials > Concrete Products > Ready Mix Concrete",
+      "description": "Concrete mixed in batch plants and delivered to construction sites",
+      "aliases": []
+    },
+    {
+      "id": 158,
+      "parent_id": 102,
+      "level": 2,
+      "name": "Wood Panels",
+      "path": "Building Materials > Wood Panels",
+      "description": "Plywood, blockboard, MDF, particle board, laminates and veneers for furniture and interiors",
+      "aliases": []
+    },
+    {
+      "id": 160,
+      "parent_id": 158,
+      "level": 3,
+      "name": "Decorative Laminates and Veneers",
+      "path": "Building Materials > Wood Panels > Decorative Laminates and Veneers",
+      "description": "Decorative laminates and veneered plywood used as furniture and wall surfaces",
+      "aliases": []
+    },
+    {
+      "id": 161,
+      "parent_id": 158,
+      "level": 3,
+      "name": "MDF and Particle Boards",
+      "path": "Building Materials > Wood Panels > MDF and Particle Boards",
+      "description": "Medium density fibreboard, particle board and pre-laminated boards",
+      "aliases": []
+    },
+    {
+      "id": 159,
+      "parent_id": 158,
+      "level": 3,
+      "name": "Plywood and Blockboards",
+      "path": "Building Materials > Wood Panels > Plywood and Blockboards",
+      "description": "Plywood, blockboards and flush doors made from timber veneers",
+      "aliases": []
+    },
+    {
+      "id": 23,
+      "parent_id": null,
+      "level": 1,
+      "name": "Business Services",
+      "path": "Business Services",
+      "description": "Outsourced services to businesses: consulting, marketing, staffing, facility services",
+      "aliases": []
+    },
+    {
+      "id": 26,
+      "parent_id": 23,
+      "level": 2,
+      "name": "Facility Management",
+      "path": "Business Services > Facility Management",
+      "description": "Housekeeping, security, maintenance and manpower services for buildings and campuses",
+      "aliases": []
+    },
+    {
+      "id": 27,
+      "parent_id": 26,
+      "level": 3,
+      "name": "Integrated Facility Management",
+      "path": "Business Services > Facility Management > Integrated Facility Management",
+      "description": "Combined housekeeping, security, hospitality and maintenance contracts",
+      "aliases": []
+    },
+    {
+      "id": 166,
+      "parent_id": 23,
+      "level": 2,
+      "name": "Staffing Services",
+      "path": "Business Services > Staffing Services",
+      "description": "Supplying contract workers and recruiting staff for client companies",
+      "aliases": []
+    },
+    {
+      "id": 167,
+      "parent_id": 166,
+      "level": 3,
+      "name": "Technical Staffing",
+      "path": "Business Services > Staffing Services > Technical Staffing",
+      "description": "Deploying engineers, technicians and project staff on client sites on contract",
+      "aliases": []
+    },
+    {
+      "id": 103,
+      "parent_id": null,
+      "level": 1,
+      "name": "Capital Goods",
+      "path": "Capital Goods",
+      "description": "Machinery and equipment that businesses buy to build, make or move things",
+      "aliases": [
+        "Industrial Products"
+      ]
+    },
+    {
+      "id": 110,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Aerospace and Defence Equipment",
+      "path": "Capital Goods > Aerospace and Defence Equipment",
+      "description": "Aircraft parts, aerostructures and defence equipment",
+      "aliases": []
+    },
+    {
+      "id": 111,
+      "parent_id": 110,
+      "level": 3,
+      "name": "Aerospace Components",
+      "path": "Capital Goods > Aerospace and Defence Equipment > Aerospace Components",
+      "description": "Machined, forged and assembled parts and aerostructures made for aircraft makers",
+      "aliases": [
+        "Aerospace Precision Components"
+      ]
+    },
+    {
+      "id": 196,
+      "parent_id": 110,
+      "level": 3,
+      "name": "Drones and Unmanned Systems",
+      "path": "Capital Goods > Aerospace and Defence Equipment > Drones and Unmanned Systems",
+      "description": "Drones, unmanned aerial and ground systems and their payloads",
+      "aliases": []
+    },
+    {
+      "id": 104,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Agricultural Machinery",
+      "path": "Capital Goods > Agricultural Machinery",
+      "description": "Tractors, harvesters and farm implements",
+      "aliases": []
+    },
+    {
+      "id": 105,
+      "parent_id": 104,
+      "level": 3,
+      "name": "Tractors and Farm Equipment",
+      "path": "Capital Goods > Agricultural Machinery > Tractors and Farm Equipment",
+      "description": "Farm tractors, combine harvesters and tractor-drawn implements",
+      "aliases": [
+        "Tractors and Harvesters"
+      ]
+    },
+    {
+      "id": 168,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Construction and Material Handling Equipment",
+      "path": "Capital Goods > Construction and Material Handling Equipment",
+      "description": "Cranes, forklifts, loaders and road-building machines",
+      "aliases": []
+    },
+    {
+      "id": 169,
+      "parent_id": 168,
+      "level": 3,
+      "name": "Cranes and Material Handling Equipment",
+      "path": "Capital Goods > Construction and Material Handling Equipment > Cranes and Material Handling Equipment",
+      "description": "Pick-and-carry, mobile and tower cranes, forklifts, loaders and road equipment",
+      "aliases": []
+    },
+    {
+      "id": 98,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Contract Manufacturing",
+      "path": "Capital Goods > Contract Manufacturing",
+      "description": "Making parts and products to other companies' designs",
+      "aliases": []
+    },
+    {
+      "id": 99,
+      "parent_id": 98,
+      "level": 3,
+      "name": "Precision Components",
+      "path": "Capital Goods > Contract Manufacturing > Precision Components",
+      "description": "Precision parts and assemblies for electronics, toys and cookware brands",
+      "aliases": [
+        "Consumer Product Components"
+      ]
+    },
+    {
+      "id": 62,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Electrical Equipment",
+      "path": "Capital Goods > Electrical Equipment",
+      "description": "Equipment that generates, switches, protects and controls electric power",
+      "aliases": []
+    },
+    {
+      "id": 76,
+      "parent_id": 62,
+      "level": 3,
+      "name": "Electrical Enclosures",
+      "path": "Capital Goods > Electrical Equipment > Electrical Enclosures",
+      "description": "Cabinets, racks and custom enclosures that house electrical and electronic equipment",
+      "aliases": [
+        "Transmission Line Equipment"
+      ]
+    },
+    {
+      "id": 188,
+      "parent_id": 62,
+      "level": 3,
+      "name": "Motors and Drives",
+      "path": "Capital Goods > Electrical Equipment > Motors and Drives",
+      "description": "Electric motors, generators, drives and traction equipment",
+      "aliases": []
+    },
+    {
+      "id": 77,
+      "parent_id": 62,
+      "level": 3,
+      "name": "Power Protection and Control Systems",
+      "path": "Capital Goods > Electrical Equipment > Power Protection and Control Systems",
+      "description": "Control and relay panels, bus transfer systems and other protection and switching systems for power plants and substations",
+      "aliases": []
+    },
+    {
+      "id": 78,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Elevators and Escalators",
+      "path": "Capital Goods > Elevators and Escalators",
+      "description": "Lifts, escalators and their parts for buildings",
+      "aliases": []
+    },
+    {
+      "id": 80,
+      "parent_id": 78,
+      "level": 3,
+      "name": "Elevator Components",
+      "path": "Capital Goods > Elevators and Escalators > Elevator Components",
+      "description": "Elevator cabins, automatic doors, traction machines and other lift parts sold to lift makers and installers",
+      "aliases": []
+    },
+    {
+      "id": 30,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Engineered Materials",
+      "path": "Capital Goods > Engineered Materials",
+      "description": "Specialty films, coatings and advanced materials supplied to OEMs",
+      "aliases": []
+    },
+    {
+      "id": 32,
+      "parent_id": 30,
+      "level": 3,
+      "name": "Specialty Films and Materials",
+      "path": "Capital Goods > Engineered Materials > Specialty Films and Materials",
+      "description": "Optical and protective films, reflective sheeting and advanced materials for vehicles, electronics and signage",
+      "aliases": []
+    },
+    {
+      "id": 96,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Flow Control Products",
+      "path": "Capital Goods > Flow Control Products",
+      "description": "Hoses, bellows, valves and fittings that carry and control liquids and gases",
+      "aliases": []
+    },
+    {
+      "id": 97,
+      "parent_id": 96,
+      "level": 3,
+      "name": "Industrial Hoses and Fittings",
+      "path": "Capital Goods > Flow Control Products > Industrial Hoses and Fittings",
+      "description": "Stainless steel and composite flexible hoses, assemblies, bellows and expansion joints",
+      "aliases": [
+        "Flexible Hoses and Bellows"
+      ]
+    },
+    {
+      "id": 29,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Industrial Consumables",
+      "path": "Capital Goods > Industrial Consumables",
+      "description": "Consumable products used in factories and workshops: tapes, adhesives, abrasives, safety gear",
+      "aliases": []
+    },
+    {
+      "id": 31,
+      "parent_id": 29,
+      "level": 3,
+      "name": "Tapes, Adhesives and Abrasives",
+      "path": "Capital Goods > Industrial Consumables > Tapes, Adhesives and Abrasives",
+      "description": "Industrial tapes, adhesives, abrasives and related personal safety and electrical products",
+      "aliases": []
+    },
+    {
+      "id": 95,
+      "parent_id": 29,
+      "level": 3,
+      "name": "Welding Consumables and Equipment",
+      "path": "Capital Goods > Industrial Consumables > Welding Consumables and Equipment",
+      "description": "Welding electrodes, wires, fluxes and welding and cutting machines",
+      "aliases": []
+    },
+    {
+      "id": 108,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Industrial Machinery",
+      "path": "Capital Goods > Industrial Machinery",
+      "description": "Compressors, pumps and other machines used in factories and plants",
+      "aliases": []
+    },
+    {
+      "id": 109,
+      "parent_id": 108,
+      "level": 3,
+      "name": "Compressors and Parts",
+      "path": "Capital Goods > Industrial Machinery > Compressors and Parts",
+      "description": "Air compressor spare parts, kits, repairs and maintenance services",
+      "aliases": [
+        "Compressor Parts and Services"
+      ]
+    },
+    {
+      "id": 189,
+      "parent_id": 108,
+      "level": 3,
+      "name": "Industrial Automation Systems",
+      "path": "Capital Goods > Industrial Machinery > Industrial Automation Systems",
+      "description": "Control systems, process and factory automation, robotics and measurement products for industry",
+      "aliases": []
+    },
+    {
+      "id": 106,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Process Plant Equipment",
+      "path": "Capital Goods > Process Plant Equipment",
+      "description": "Equipment and turnkey systems for refineries, chemical and process plants",
+      "aliases": []
+    },
+    {
+      "id": 107,
+      "parent_id": 106,
+      "level": 3,
+      "name": "Process Equipment",
+      "path": "Capital Goods > Process Plant Equipment > Process Equipment",
+      "description": "Flare systems, combustion and process equipment supplied on project basis",
+      "aliases": [
+        "Flare Systems and Process Equipment"
+      ]
+    },
+    {
+      "id": 175,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Renewable Energy Equipment",
+      "path": "Capital Goods > Renewable Energy Equipment",
+      "description": "Solar cells, solar modules, wind turbines and electrolysers",
+      "aliases": []
+    },
+    {
+      "id": 176,
+      "parent_id": 175,
+      "level": 3,
+      "name": "Solar Modules and Wind Turbines",
+      "path": "Capital Goods > Renewable Energy Equipment > Solar Modules and Wind Turbines",
+      "description": "Making solar cells and modules and wind turbine generators",
+      "aliases": []
+    },
+    {
+      "id": 10,
+      "parent_id": null,
+      "level": 1,
+      "name": "Chemicals",
+      "path": "Chemicals",
+      "description": "Bulk, specialty and agricultural chemicals and mineral-based materials",
+      "aliases": []
+    },
+    {
+      "id": 12,
+      "parent_id": 10,
+      "level": 2,
+      "name": "Agricultural Chemicals",
+      "path": "Chemicals > Agricultural Chemicals",
+      "description": "Fertilizers, crop protection and crop nutrition products for farmers",
+      "aliases": []
+    },
+    {
+      "id": 83,
+      "parent_id": 12,
+      "level": 3,
+      "name": "Crop Protection Chemicals",
+      "path": "Chemicals > Agricultural Chemicals > Crop Protection Chemicals",
+      "description": "Insecticides, herbicides, fungicides and their formulations",
+      "aliases": []
+    },
+    {
+      "id": 16,
+      "parent_id": 12,
+      "level": 3,
+      "name": "Fertilizers",
+      "path": "Chemicals > Agricultural Chemicals > Fertilizers",
+      "description": "Chemical, mineral and organic fertilizers, soil conditioners and bio-stimulants",
+      "aliases": []
+    },
+    {
+      "id": 85,
+      "parent_id": 10,
+      "level": 2,
+      "name": "Inorganic Chemicals",
+      "path": "Chemicals > Inorganic Chemicals",
+      "description": "Bulk inorganic chemicals such as salt, soda ash, caustic soda, bromine and acids",
+      "aliases": []
+    },
+    {
+      "id": 87,
+      "parent_id": 85,
+      "level": 3,
+      "name": "Bromine",
+      "path": "Chemicals > Inorganic Chemicals > Bromine",
+      "description": "Elemental bromine and bromine compounds made from sea brine",
+      "aliases": []
+    },
+    {
+      "id": 86,
+      "parent_id": 85,
+      "level": 3,
+      "name": "Industrial Salt",
+      "path": "Chemicals > Inorganic Chemicals > Industrial Salt",
+      "description": "Sea and brine salt sold to chemical makers, mainly chlor-alkali plants",
+      "aliases": []
+    },
+    {
+      "id": 11,
+      "parent_id": 10,
+      "level": 2,
+      "name": "Specialty Chemicals",
+      "path": "Chemicals > Specialty Chemicals",
+      "description": "Performance chemicals and engineered minerals sold to industry for their function",
+      "aliases": []
+    },
+    {
+      "id": 57,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Chemical Intermediates",
+      "path": "Chemicals > Specialty Chemicals > Chemical Intermediates",
+      "description": "Benzene, toluene and aniline based intermediates (nitrochlorobenzenes, dichlorobenzenes, MMA) used to make agrochemicals, pharma, dyes and polymers",
+      "aliases": []
+    },
+    {
+      "id": 15,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Construction Chemicals",
+      "path": "Chemicals > Specialty Chemicals > Construction Chemicals",
+      "description": "Admixtures, waterproofing, repair and adhesive chemicals for buildings and infrastructure",
+      "aliases": []
+    },
+    {
+      "id": 84,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Enzymes and Probiotics",
+      "path": "Chemicals > Specialty Chemicals > Enzymes and Probiotics",
+      "description": "Enzymes and probiotics made by fermentation for food, nutrition, feed and industrial processes",
+      "aliases": []
+    },
+    {
+      "id": 14,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Functional Additives",
+      "path": "Chemicals > Specialty Chemicals > Functional Additives",
+      "description": "Additives that give a product a specific property: dispersion, rheology, flame retardancy, reinforcement",
+      "aliases": [
+        "Surfactants"
+      ]
+    },
+    {
+      "id": 13,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Industrial Minerals",
+      "path": "Chemicals > Specialty Chemicals > Industrial Minerals",
+      "description": "Mined and micronised minerals such as kaolin, calcium carbonate, talc and silica used as fillers and extenders",
+      "aliases": []
+    },
+    {
+      "id": 44,
+      "parent_id": null,
+      "level": 1,
+      "name": "Construction and Engineering",
+      "path": "Construction and Engineering",
+      "description": "Building, civil construction and engineering-procurement-construction contracting",
+      "aliases": []
+    },
+    {
+      "id": 191,
+      "parent_id": 44,
+      "level": 2,
+      "name": "Engineering Services",
+      "path": "Construction and Engineering > Engineering Services",
+      "description": "Engineering, design and project consultancy for construction and infrastructure",
+      "aliases": []
+    },
+    {
+      "id": 192,
+      "parent_id": 191,
+      "level": 3,
+      "name": "Architecture and Engineering Consultancy",
+      "path": "Construction and Engineering > Engineering Services > Architecture and Engineering Consultancy",
+      "description": "Architectural design, BIM, structural engineering and project management consultancy",
+      "aliases": []
+    },
+    {
+      "id": 45,
+      "parent_id": 44,
+      "level": 2,
+      "name": "EPC Contractors",
+      "path": "Construction and Engineering > EPC Contractors",
+      "description": "Companies that design, procure and build projects on a turnkey basis",
+      "aliases": []
+    },
+    {
+      "id": 46,
+      "parent_id": 45,
+      "level": 3,
+      "name": "Power and Telecom Infrastructure EPC",
+      "path": "Construction and Engineering > EPC Contractors > Power and Telecom Infrastructure EPC",
+      "description": "Turnkey construction of power transmission, distribution and telecom network infrastructure",
+      "aliases": []
+    },
+    {
+      "id": 190,
+      "parent_id": 45,
+      "level": 3,
+      "name": "Railway Infrastructure EPC",
+      "path": "Construction and Engineering > EPC Contractors > Railway Infrastructure EPC",
+      "description": "Construction of railway bridges, over-bridges, stations and track-side civil works",
+      "aliases": []
+    },
+    {
+      "id": 89,
+      "parent_id": 45,
+      "level": 3,
+      "name": "Renewable Energy EPC",
+      "path": "Construction and Engineering > EPC Contractors > Renewable Energy EPC",
+      "description": "Turnkey building of solar, wind, battery storage and green hydrogen projects",
+      "aliases": []
+    },
+    {
+      "id": 177,
+      "parent_id": 45,
+      "level": 3,
+      "name": "Road and Highway EPC",
+      "path": "Construction and Engineering > EPC Contractors > Road and Highway EPC",
+      "description": "Building roads and highways on EPC, hybrid annuity and toll contracts",
+      "aliases": []
+    },
+    {
+      "id": 38,
+      "parent_id": null,
+      "level": 1,
+      "name": "Consumer Goods",
+      "path": "Consumer Goods",
+      "description": "Packaged household, personal care and stationery products sold to consumers",
+      "aliases": []
+    },
+    {
+      "id": 90,
+      "parent_id": 38,
+      "level": 2,
+      "name": "Alcoholic Beverages",
+      "path": "Consumer Goods > Alcoholic Beverages",
+      "description": "Whisky, brandy, rum, vodka, beer and wine made and sold to consumers",
+      "aliases": []
+    },
+    {
+      "id": 91,
+      "parent_id": 90,
+      "level": 3,
+      "name": "Spirits",
+      "path": "Consumer Goods > Alcoholic Beverages > Spirits",
+      "description": "Indian made foreign liquor: whisky, brandy, rum, vodka and gin brands",
+      "aliases": []
+    },
+    {
+      "id": 39,
+      "parent_id": 38,
+      "level": 2,
+      "name": "Household Products",
+      "path": "Consumer Goods > Household Products",
+      "description": "Home care, cleaning and home and office supplies",
+      "aliases": []
+    },
+    {
+      "id": 40,
+      "parent_id": 39,
+      "level": 3,
+      "name": "Home and Office Supplies",
+      "path": "Consumer Goods > Household Products > Home and Office Supplies",
+      "description": "Cleaning tools, tapes, notes, stationery and home improvement items for households and offices",
+      "aliases": []
+    },
+    {
+      "id": 92,
+      "parent_id": 38,
+      "level": 2,
+      "name": "Packaged Foods",
+      "path": "Consumer Goods > Packaged Foods",
+      "description": "Branded processed foods sold in packs: snacks, ready meals, sauces, spices and staples",
+      "aliases": []
+    },
+    {
+      "id": 93,
+      "parent_id": 92,
+      "level": 3,
+      "name": "Processed Foods",
+      "path": "Consumer Goods > Packaged Foods > Processed Foods",
+      "description": "Frozen and ready-to-eat meals, pickles, pastes, chutneys and other ethnic Indian foods",
+      "aliases": [
+        "Ready Meals and Ethnic Foods"
+      ]
+    },
+    {
+      "id": 197,
+      "parent_id": 92,
+      "level": 3,
+      "name": "Rice",
+      "path": "Consumer Goods > Packaged Foods > Rice",
+      "description": "Milled and branded rice, mainly basmati, sold in India and exported",
+      "aliases": []
+    },
+    {
+      "id": 17,
+      "parent_id": null,
+      "level": 1,
+      "name": "Financial Services",
+      "path": "Financial Services",
+      "description": "Banking, lending, insurance, capital markets and asset management",
+      "aliases": []
+    },
+    {
+      "id": 52,
+      "parent_id": 17,
+      "level": 2,
+      "name": "Asset Management",
+      "path": "Financial Services > Asset Management",
+      "description": "Managing money for clients: wealth management, mutual funds, alternative funds and portfolio management",
+      "aliases": []
+    },
+    {
+      "id": 54,
+      "parent_id": 52,
+      "level": 3,
+      "name": "Fund Management",
+      "path": "Financial Services > Asset Management > Fund Management",
+      "description": "Managing pooled funds: mutual funds, alternative investment funds and portfolio management schemes",
+      "aliases": []
+    },
+    {
+      "id": 53,
+      "parent_id": 52,
+      "level": 3,
+      "name": "Wealth Management",
+      "path": "Financial Services > Asset Management > Wealth Management",
+      "description": "Advisory, product distribution and portfolio management for high-net-worth individuals and families",
+      "aliases": []
+    },
+    {
+      "id": 18,
+      "parent_id": 17,
+      "level": 2,
+      "name": "Capital Markets",
+      "path": "Financial Services > Capital Markets",
+      "description": "Stock broking, exchanges, depositories, market intermediaries and trading firms",
+      "aliases": []
+    },
+    {
+      "id": 20,
+      "parent_id": 18,
+      "level": 3,
+      "name": "Proprietary Trading",
+      "path": "Financial Services > Capital Markets > Proprietary Trading",
+      "description": "Trading and investing the firm's own capital in equities and derivatives",
+      "aliases": []
+    },
+    {
+      "id": 21,
+      "parent_id": 18,
+      "level": 3,
+      "name": "Stock Broking",
+      "path": "Financial Services > Capital Markets > Stock Broking",
+      "description": "Executing trades in shares, derivatives and other securities for clients, with related margin funding",
+      "aliases": []
+    },
+    {
+      "id": 59,
+      "parent_id": 17,
+      "level": 2,
+      "name": "Insurance",
+      "path": "Financial Services > Insurance",
+      "description": "Life and general insurance underwriting, broking and distribution",
+      "aliases": []
+    },
+    {
+      "id": 60,
+      "parent_id": 59,
+      "level": 3,
+      "name": "Insurance Distribution",
+      "path": "Financial Services > Insurance > Insurance Distribution",
+      "description": "Selling insurance policies of insurers as a corporate agent or broker for commission",
+      "aliases": []
+    },
+    {
+      "id": 187,
+      "parent_id": 59,
+      "level": 3,
+      "name": "Life Insurance",
+      "path": "Financial Services > Insurance > Life Insurance",
+      "description": "Writing life, savings, pension and protection insurance policies",
+      "aliases": []
+    },
+    {
+      "id": 19,
+      "parent_id": 17,
+      "level": 2,
+      "name": "Investment Companies",
+      "path": "Financial Services > Investment Companies",
+      "description": "Holding and investment companies whose income is mainly dividends, interest and gains on investments",
+      "aliases": []
+    },
+    {
+      "id": 22,
+      "parent_id": 19,
+      "level": 3,
+      "name": "Core Investment Companies",
+      "path": "Financial Services > Investment Companies > Core Investment Companies",
+      "description": "RBI-registered companies holding and lending to their own group companies",
+      "aliases": []
+    },
+    {
+      "id": 55,
+      "parent_id": 17,
+      "level": 2,
+      "name": "Lending",
+      "path": "Financial Services > Lending",
+      "description": "Non-bank and bank lending to retail and corporate borrowers",
+      "aliases": []
+    },
+    {
+      "id": 94,
+      "parent_id": 55,
+      "level": 3,
+      "name": "Business and Personal Loans",
+      "path": "Financial Services > Lending > Business and Personal Loans",
+      "description": "NBFC loans to small businesses, individuals and mid-sized companies: business, personal, consumer and secured loans",
+      "aliases": []
+    },
+    {
+      "id": 58,
+      "parent_id": 55,
+      "level": 3,
+      "name": "Housing Finance",
+      "path": "Financial Services > Lending > Housing Finance",
+      "description": "Home loans for buying, building or repairing houses, plus mortgage loans against property",
+      "aliases": []
+    },
+    {
+      "id": 56,
+      "parent_id": 55,
+      "level": 3,
+      "name": "Loans Against Securities",
+      "path": "Financial Services > Lending > Loans Against Securities",
+      "description": "Loans secured by shares, mutual funds, bonds or property, mostly to wealthy individuals",
+      "aliases": []
+    },
+    {
+      "id": 35,
+      "parent_id": null,
+      "level": 1,
+      "name": "Healthcare",
+      "path": "Healthcare",
+      "description": "Hospitals, diagnostics, medical devices and healthcare services",
+      "aliases": []
+    },
+    {
+      "id": 36,
+      "parent_id": 35,
+      "level": 2,
+      "name": "Medical Devices and Supplies",
+      "path": "Healthcare > Medical Devices and Supplies",
+      "description": "Medical equipment, devices, consumables and surgical supplies",
+      "aliases": []
+    },
+    {
+      "id": 61,
+      "parent_id": 36,
+      "level": 3,
+      "name": "In Vitro Diagnostics",
+      "path": "Healthcare > Medical Devices and Supplies > In Vitro Diagnostics",
+      "description": "Diagnostic test kits and reagents used on patient samples: PCR, NGS and rapid lateral-flow tests",
+      "aliases": []
+    },
+    {
+      "id": 37,
+      "parent_id": 36,
+      "level": 3,
+      "name": "Medical and Surgical Supplies",
+      "path": "Healthcare > Medical Devices and Supplies > Medical and Surgical Supplies",
+      "description": "Surgical consumables, wound care, infection prevention and dental products",
+      "aliases": []
+    },
+    {
+      "id": 133,
+      "parent_id": null,
+      "level": 1,
+      "name": "Hospitality",
+      "path": "Hospitality",
+      "description": "Hotels, resorts, restaurants and travel services",
+      "aliases": []
+    },
+    {
+      "id": 134,
+      "parent_id": 133,
+      "level": 2,
+      "name": "Hotels",
+      "path": "Hospitality > Hotels",
+      "description": "Owning or running hotels and resorts: rooms, food and beverage, banquets",
+      "aliases": [
+        "Hotels and Resorts"
+      ]
+    },
+    {
+      "id": 135,
+      "parent_id": 134,
+      "level": 3,
+      "name": "Hotels and Resorts",
+      "path": "Hospitality > Hotels > Hotels and Resorts",
+      "description": "Five-star and upscale hotels and resorts, often run under global brand management contracts",
+      "aliases": [
+        "Luxury and Upscale Hotels"
+      ]
+    },
+    {
+      "id": 2,
+      "parent_id": null,
+      "level": 1,
+      "name": "Information Technology",
+      "path": "Information Technology",
+      "description": "Software, IT services, IT-enabled services and technology platforms",
+      "aliases": []
+    },
+    {
+      "id": 3,
+      "parent_id": 2,
+      "level": 2,
+      "name": "IT Services",
+      "path": "Information Technology > IT Services",
+      "description": "Outsourced software, infrastructure and process services delivered to enterprises",
+      "aliases": []
+    },
+    {
+      "id": 6,
+      "parent_id": 3,
+      "level": 3,
+      "name": "Application Development and Maintenance",
+      "path": "Information Technology > IT Services > Application Development and Maintenance",
+      "description": "Building, maintaining and modernising business software, testing, automation and analytics for clients",
+      "aliases": []
+    },
+    {
+      "id": 63,
+      "parent_id": 3,
+      "level": 3,
+      "name": "Cyber Security Services",
+      "path": "Information Technology > IT Services > Cyber Security Services",
+      "description": "Information security and IS audits, VAPT, IT assurance, compliance and governance reviews done as a service",
+      "aliases": []
+    },
+    {
+      "id": 7,
+      "parent_id": 3,
+      "level": 3,
+      "name": "Infrastructure Management Services",
+      "path": "Information Technology > IT Services > Infrastructure Management Services",
+      "description": "Running clients' data centres, cloud, networks, end-user devices and security operations",
+      "aliases": []
+    },
+    {
+      "id": 100,
+      "parent_id": 3,
+      "level": 3,
+      "name": "System Integration",
+      "path": "Information Technology > IT Services > System Integration",
+      "description": "Designing and installing IT systems such as smart city, surveillance, networks and command centres",
+      "aliases": []
+    },
+    {
+      "id": 4,
+      "parent_id": 2,
+      "level": 2,
+      "name": "IT-Enabled Services",
+      "path": "Information Technology > IT-Enabled Services",
+      "description": "Business process outsourcing, call centres and back-office services delivered with technology",
+      "aliases": []
+    },
+    {
+      "id": 8,
+      "parent_id": 4,
+      "level": 3,
+      "name": "Business Process Outsourcing",
+      "path": "Information Technology > IT-Enabled Services > Business Process Outsourcing",
+      "description": "Running clients' back-office, customer service and transaction processing operations",
+      "aliases": []
+    },
+    {
+      "id": 5,
+      "parent_id": 2,
+      "level": 2,
+      "name": "Software Products",
+      "path": "Information Technology > Software Products",
+      "description": "Companies that build and license their own software",
+      "aliases": []
+    },
+    {
+      "id": 101,
+      "parent_id": 5,
+      "level": 3,
+      "name": "E-Commerce Software",
+      "path": "Information Technology > Software Products > E-Commerce Software",
+      "description": "Subscription software for online sellers: order and warehouse management, shipping and post-purchase tools",
+      "aliases": []
+    },
+    {
+      "id": 9,
+      "parent_id": 5,
+      "level": 3,
+      "name": "Enterprise Software",
+      "path": "Information Technology > Software Products > Enterprise Software",
+      "description": "Licensed software products and related implementation projects for businesses",
+      "aliases": []
+    },
+    {
+      "id": 33,
+      "parent_id": null,
+      "level": 1,
+      "name": "Media and Entertainment",
+      "path": "Media and Entertainment",
+      "description": "Television, film, print, music, gaming and digital media",
+      "aliases": []
+    },
+    {
+      "id": 34,
+      "parent_id": 33,
+      "level": 2,
+      "name": "Digital Media",
+      "path": "Media and Entertainment > Digital Media",
+      "description": "Online content, digital publishing and digital advertising platforms",
+      "aliases": []
+    },
+    {
+      "id": 198,
+      "parent_id": 34,
+      "level": 3,
+      "name": "Digital Advertising Platforms",
+      "path": "Media and Entertainment > Digital Media > Digital Advertising Platforms",
+      "description": "Ad-tech platforms that place and measure online and mobile advertising for advertisers",
+      "aliases": []
+    },
+    {
+      "id": 67,
+      "parent_id": null,
+      "level": 1,
+      "name": "Metals and Mining",
+      "path": "Metals and Mining",
+      "description": "Mining, smelting, rolling and processing of iron, steel and non-ferrous metals",
+      "aliases": []
+    },
+    {
+      "id": 178,
+      "parent_id": 67,
+      "level": 2,
+      "name": "Mining",
+      "path": "Metals and Mining > Mining",
+      "description": "Extracting coal, iron ore and other minerals, or running mines for their owners",
+      "aliases": []
+    },
+    {
+      "id": 180,
+      "parent_id": 178,
+      "level": 3,
+      "name": "Coal Mining",
+      "path": "Metals and Mining > Mining > Coal Mining",
+      "description": "Mining coal from own or allotted blocks and selling it",
+      "aliases": []
+    },
+    {
+      "id": 179,
+      "parent_id": 178,
+      "level": 3,
+      "name": "Mine Development and Operation",
+      "path": "Metals and Mining > Mining > Mine Development and Operation",
+      "description": "Developing and running mines on contract for their owners",
+      "aliases": []
+    },
+    {
+      "id": 181,
+      "parent_id": 67,
+      "level": 2,
+      "name": "Non-Ferrous Metals",
+      "path": "Metals and Mining > Non-Ferrous Metals",
+      "description": "Smelting and refining copper, aluminium, zinc and other non-iron metals",
+      "aliases": []
+    },
+    {
+      "id": 182,
+      "parent_id": 181,
+      "level": 3,
+      "name": "Copper",
+      "path": "Metals and Mining > Non-Ferrous Metals > Copper",
+      "description": "Copper smelting and refining into cathodes, rods and tubes",
+      "aliases": []
+    },
+    {
+      "id": 81,
+      "parent_id": 67,
+      "level": 2,
+      "name": "Steel",
+      "path": "Metals and Mining > Steel",
+      "description": "Making, rolling and processing of carbon and stainless steel",
+      "aliases": []
+    },
+    {
+      "id": 82,
+      "parent_id": 81,
+      "level": 3,
+      "name": "Steel Processing",
+      "path": "Metals and Mining > Steel > Steel Processing",
+      "description": "Cutting, polishing and finishing of steel sheets and coils made by others",
+      "aliases": []
+    },
+    {
+      "id": 66,
+      "parent_id": null,
+      "level": 1,
+      "name": "Oil and Gas",
+      "path": "Oil and Gas",
+      "description": "Exploration, production, refining and marketing of oil and natural gas, and services to that industry",
+      "aliases": []
+    },
+    {
+      "id": 199,
+      "parent_id": 66,
+      "level": 2,
+      "name": "Fuel Marketing",
+      "path": "Oil and Gas > Fuel Marketing",
+      "description": "Selling petrol, diesel and other fuels to motorists and businesses",
+      "aliases": []
+    },
+    {
+      "id": 200,
+      "parent_id": 199,
+      "level": 3,
+      "name": "Fuel Retailing",
+      "path": "Oil and Gas > Fuel Marketing > Fuel Retailing",
+      "description": "Fuel stations selling petrol and diesel, often with convenience stores",
+      "aliases": []
+    },
+    {
+      "id": 171,
+      "parent_id": 66,
+      "level": 2,
+      "name": "Midstream and Distribution",
+      "path": "Oil and Gas > Midstream and Distribution",
+      "description": "Importing, storing and distributing crude, gas and LPG: terminals, pipelines and bulk distribution",
+      "aliases": []
+    },
+    {
+      "id": 141,
+      "parent_id": 171,
+      "level": 3,
+      "name": "LPG Import and Distribution",
+      "path": "Oil and Gas > Midstream and Distribution > LPG Import and Distribution",
+      "description": "Importing, storing, sourcing and distributing LPG and propane to oil companies and industry",
+      "aliases": []
+    },
+    {
+      "id": 118,
+      "parent_id": 171,
+      "level": 3,
+      "name": "LPG Storage Terminals",
+      "path": "Oil and Gas > Midstream and Distribution > LPG Storage Terminals",
+      "description": "Refrigerated and pressurised terminals storing LPG and propane for a fee",
+      "aliases": []
+    },
+    {
+      "id": 75,
+      "parent_id": 66,
+      "level": 2,
+      "name": "Oilfield Services",
+      "path": "Oil and Gas > Oilfield Services",
+      "description": "Services and equipment hired by oil and gas producers for exploration, drilling and production",
+      "aliases": []
+    },
+    {
+      "id": 139,
+      "parent_id": 75,
+      "level": 3,
+      "name": "Drilling Services",
+      "path": "Oil and Gas > Oilfield Services > Drilling Services",
+      "description": "Hiring out offshore drilling rigs and drillships to oil and gas explorers",
+      "aliases": [
+        "Offshore Drilling"
+      ]
+    },
+    {
+      "id": 125,
+      "parent_id": null,
+      "level": 1,
+      "name": "Paper and Packaging",
+      "path": "Paper and Packaging",
+      "description": "Pulp, paper, paperboard and packaging made from wood, bamboo or recycled fibre",
+      "aliases": []
+    },
+    {
+      "id": 127,
+      "parent_id": 125,
+      "level": 2,
+      "name": "Flexible Packaging",
+      "path": "Paper and Packaging > Flexible Packaging",
+      "description": "Woven, film and laminate packaging such as bags, sacks, pouches and wraps",
+      "aliases": []
+    },
+    {
+      "id": 129,
+      "parent_id": 127,
+      "level": 3,
+      "name": "Bulk Bags",
+      "path": "Paper and Packaging > Flexible Packaging > Bulk Bags",
+      "description": "Flexible intermediate bulk containers (FIBC) and jumbo bags for powders and granules",
+      "aliases": []
+    },
+    {
+      "id": 64,
+      "parent_id": null,
+      "level": 1,
+      "name": "Pharmaceuticals",
+      "path": "Pharmaceuticals",
+      "description": "Medicines, bulk drugs (APIs), formulations and their intermediates",
+      "aliases": []
+    },
+    {
+      "id": 172,
+      "parent_id": 64,
+      "level": 2,
+      "name": "Pharmaceutical Manufacturing",
+      "path": "Pharmaceuticals > Pharmaceutical Manufacturing",
+      "description": "Making drug substances and medicines, own brands or for others",
+      "aliases": []
+    },
+    {
+      "id": 69,
+      "parent_id": 172,
+      "level": 3,
+      "name": "Active Pharmaceutical Ingredients",
+      "path": "Pharmaceuticals > Pharmaceutical Manufacturing > Active Pharmaceutical Ingredients",
+      "description": "Bulk drugs and drug intermediates made by chemical synthesis and sold to formulation makers",
+      "aliases": []
+    },
+    {
+      "id": 70,
+      "parent_id": 172,
+      "level": 3,
+      "name": "Contract Development and Manufacturing",
+      "path": "Pharmaceuticals > Pharmaceutical Manufacturing > Contract Development and Manufacturing",
+      "description": "Process development and manufacturing of drug substances for innovator pharma companies (CDMO/CMO)",
+      "aliases": []
+    },
+    {
+      "id": 68,
+      "parent_id": 172,
+      "level": 3,
+      "name": "Formulations",
+      "path": "Pharmaceuticals > Pharmaceutical Manufacturing > Formulations",
+      "description": "Finished dosage forms (tablets, capsules, injectables) sold under brands or as generics",
+      "aliases": []
+    },
+    {
+      "id": 41,
+      "parent_id": null,
+      "level": 1,
+      "name": "Real Estate",
+      "path": "Real Estate",
+      "description": "Developing, selling and leasing land and buildings",
+      "aliases": []
+    },
+    {
+      "id": 42,
+      "parent_id": 41,
+      "level": 2,
+      "name": "Property Leasing",
+      "path": "Real Estate > Property Leasing",
+      "description": "Renting out owned land, buildings and facilities",
+      "aliases": []
+    },
+    {
+      "id": 43,
+      "parent_id": 42,
+      "level": 3,
+      "name": "Industrial Property Leasing",
+      "path": "Real Estate > Property Leasing > Industrial Property Leasing",
+      "description": "Leasing factories, industrial land and plant to manufacturers",
+      "aliases": []
+    },
+    {
+      "id": 142,
+      "parent_id": 41,
+      "level": 2,
+      "name": "Real Estate Development",
+      "path": "Real Estate > Real Estate Development",
+      "description": "Developing and selling homes, offices and plotted land",
+      "aliases": []
+    },
+    {
+      "id": 143,
+      "parent_id": 142,
+      "level": 3,
+      "name": "Residential Development",
+      "path": "Real Estate > Real Estate Development > Residential Development",
+      "description": "Building and selling apartments, villas and plotted housing",
+      "aliases": [
+        "Residential Projects"
+      ]
+    },
+    {
+      "id": 119,
+      "parent_id": null,
+      "level": 1,
+      "name": "Retail",
+      "path": "Retail",
+      "description": "Shops and online stores selling goods to consumers",
+      "aliases": []
+    },
+    {
+      "id": 120,
+      "parent_id": 119,
+      "level": 2,
+      "name": "Apparel Retail",
+      "path": "Retail > Apparel Retail",
+      "description": "Chains of stores selling clothing, footwear and accessories",
+      "aliases": []
+    },
+    {
+      "id": 123,
+      "parent_id": 120,
+      "level": 3,
+      "name": "Fashion Retail Stores",
+      "path": "Retail > Apparel Retail > Fashion Retail Stores",
+      "description": "Large-format stores selling own-label and third-party apparel at mass and value price points",
+      "aliases": [
+        "Value Fashion Stores"
+      ]
+    },
+    {
+      "id": 122,
+      "parent_id": 119,
+      "level": 2,
+      "name": "E-Commerce",
+      "path": "Retail > E-Commerce",
+      "description": "Selling goods to consumers through websites and apps",
+      "aliases": []
+    },
+    {
+      "id": 124,
+      "parent_id": 122,
+      "level": 3,
+      "name": "Online Marketplaces",
+      "path": "Retail > E-Commerce > Online Marketplaces",
+      "description": "Websites and apps where third-party sellers list goods for consumers, earning commissions and fees",
+      "aliases": []
+    },
+    {
+      "id": 65,
+      "parent_id": null,
+      "level": 1,
+      "name": "Textiles",
+      "path": "Textiles",
+      "description": "Fibres, yarns, fabrics, garments and textile processing",
+      "aliases": []
+    },
+    {
+      "id": 144,
+      "parent_id": 65,
+      "level": 2,
+      "name": "Apparel",
+      "path": "Textiles > Apparel",
+      "description": "Designing, making and selling branded clothing and accessories",
+      "aliases": []
+    },
+    {
+      "id": 145,
+      "parent_id": 144,
+      "level": 3,
+      "name": "Apparel Brands",
+      "path": "Textiles > Apparel > Apparel Brands",
+      "description": "Branded formal, casual and innerwear apparel sold through own stores, retailers and online",
+      "aliases": [
+        "Branded Menswear and Casualwear",
+        "Ethnic and Designer Wear"
+      ]
+    },
+    {
+      "id": 173,
+      "parent_id": 65,
+      "level": 2,
+      "name": "Textile Manufacturing",
+      "path": "Textiles > Textile Manufacturing",
+      "description": "Spinning, weaving, knitting and processing",
+      "aliases": []
+    },
+    {
+      "id": 186,
+      "parent_id": 173,
+      "level": 3,
+      "name": "Cotton Ginning",
+      "path": "Textiles > Textile Manufacturing > Cotton Ginning",
+      "description": "Ginning raw cotton into lint bales, with cotton seed as a by-product",
+      "aliases": []
+    },
+    {
+      "id": 74,
+      "parent_id": 173,
+      "level": 3,
+      "name": "Fabrics",
+      "path": "Textiles > Textile Manufacturing > Fabrics",
+      "description": "Woven or knitted fabrics made and sold to garment makers and traders",
+      "aliases": []
+    },
+    {
+      "id": 72,
+      "parent_id": 173,
+      "level": 3,
+      "name": "Textile Processing",
+      "path": "Textiles > Textile Manufacturing > Textile Processing",
+      "description": "Dyeing, printing and finishing of fabrics, including job work for other textile firms",
+      "aliases": []
+    },
+    {
+      "id": 71,
+      "parent_id": 173,
+      "level": 3,
+      "name": "Yarns",
+      "path": "Textiles > Textile Manufacturing > Yarns",
+      "description": "Spun or filament yarns sold to weavers and knitters",
+      "aliases": []
+    },
+    {
+      "id": 50,
+      "parent_id": null,
+      "level": 1,
+      "name": "Trading and Distribution",
+      "path": "Trading and Distribution",
+      "description": "Buying and reselling goods without processing: distributors, wholesalers and traders",
+      "aliases": []
+    },
+    {
+      "id": 147,
+      "parent_id": 50,
+      "level": 2,
+      "name": "Commodity Trading",
+      "path": "Trading and Distribution > Commodity Trading",
+      "description": "Buying and selling physical commodities such as bullion, base metals and farm produce, often hedged on exchanges",
+      "aliases": []
+    },
+    {
+      "id": 148,
+      "parent_id": 147,
+      "level": 3,
+      "name": "Bullion and Metals Trading",
+      "path": "Trading and Distribution > Commodity Trading > Bullion and Metals Trading",
+      "description": "Physical trading of gold, silver and base metals with related exchange derivatives",
+      "aliases": []
+    },
+    {
+      "id": 183,
+      "parent_id": 147,
+      "level": 3,
+      "name": "Coal Trading",
+      "path": "Trading and Distribution > Commodity Trading > Coal Trading",
+      "description": "Importing, procuring and supplying thermal and coking coal to power plants and industry",
+      "aliases": []
+    },
+    {
+      "id": 174,
+      "parent_id": 50,
+      "level": 2,
+      "name": "Distribution",
+      "path": "Trading and Distribution > Distribution",
+      "description": "Buying from makers and selling on to businesses: chemicals, food, goods",
+      "aliases": []
+    },
+    {
+      "id": 73,
+      "parent_id": 174,
+      "level": 3,
+      "name": "Chemical Distribution",
+      "path": "Trading and Distribution > Distribution > Chemical Distribution",
+      "description": "Importing, trading and distributing industrial chemicals and solvents made by others",
+      "aliases": []
+    },
+    {
+      "id": 149,
+      "parent_id": 174,
+      "level": 3,
+      "name": "Food Distribution",
+      "path": "Trading and Distribution > Distribution > Food Distribution",
+      "description": "Importing and distributing packaged food and grocery products to retailers",
+      "aliases": []
+    },
+    {
+      "id": 112,
+      "parent_id": null,
+      "level": 1,
+      "name": "Transport and Logistics",
+      "path": "Transport and Logistics",
+      "description": "Moving and storing goods for others: freight forwarding, trucking, shipping and warehousing",
+      "aliases": [
+        "Logistics",
+        "Transport Infrastructure"
+      ]
+    },
+    {
+      "id": 184,
+      "parent_id": 112,
+      "level": 2,
+      "name": "Airports",
+      "path": "Transport and Logistics > Airports",
+      "description": "Developing and running airports: aeronautical, retail, parking and property income",
+      "aliases": []
+    },
+    {
+      "id": 185,
+      "parent_id": 184,
+      "level": 3,
+      "name": "Airport Operations",
+      "path": "Transport and Logistics > Airports > Airport Operations",
+      "description": "Running airports under concession, earning aeronautical and non-aeronautical revenue",
+      "aliases": []
+    },
+    {
+      "id": 113,
+      "parent_id": 112,
+      "level": 2,
+      "name": "Logistics Services",
+      "path": "Transport and Logistics > Logistics Services",
+      "description": "Customs clearance, freight forwarding, transport and warehousing for importers and exporters",
+      "aliases": [
+        "Integrated Logistics Services"
+      ]
+    },
+    {
+      "id": 115,
+      "parent_id": 113,
+      "level": 3,
+      "name": "Freight Forwarding",
+      "path": "Transport and Logistics > Logistics Services > Freight Forwarding",
+      "description": "Customs clearance, freight forwarding and project cargo handling at ports, with trucking to the customer",
+      "aliases": [
+        "Clearing and Forwarding"
+      ]
+    },
+    {
+      "id": 116,
+      "parent_id": 113,
+      "level": 3,
+      "name": "Rail and Container Logistics",
+      "path": "Transport and Logistics > Logistics Services > Rail and Container Logistics",
+      "description": "Container trains, inland container depots, logistics parks and warehousing",
+      "aliases": [
+        "Rail and Inland Container Logistics"
+      ]
+    },
+    {
+      "id": 131,
+      "parent_id": 112,
+      "level": 2,
+      "name": "Ports",
+      "path": "Transport and Logistics > Ports",
+      "description": "Developing and running sea ports, terminals and port-based economic zones",
+      "aliases": []
+    },
+    {
+      "id": 132,
+      "parent_id": 131,
+      "level": 3,
+      "name": "Port Operations",
+      "path": "Transport and Logistics > Ports > Port Operations",
+      "description": "Cargo handling, marine services and related SEZ land development at ports",
+      "aliases": []
+    },
+    {
+      "id": 114,
+      "parent_id": 112,
+      "level": 2,
+      "name": "Storage Terminals",
+      "path": "Transport and Logistics > Storage Terminals",
+      "description": "Tank farms and terminals that store oil, gas and chemicals for others",
+      "aliases": []
+    },
+    {
+      "id": 117,
+      "parent_id": 114,
+      "level": 3,
+      "name": "Liquid Storage Terminals",
+      "path": "Transport and Logistics > Storage Terminals > Liquid Storage Terminals",
+      "description": "Port-based tank terminals storing and handling oil, petroleum products and chemicals for a fee",
+      "aliases": []
+    },
+    {
+      "id": 47,
+      "parent_id": null,
+      "level": 1,
+      "name": "Utilities",
+      "path": "Utilities",
+      "description": "Power, water, gas and waste services",
+      "aliases": []
+    },
+    {
+      "id": 150,
+      "parent_id": 47,
+      "level": 2,
+      "name": "Power Transmission and Distribution",
+      "path": "Utilities > Power Transmission and Distribution",
+      "description": "Carrying electricity over high-voltage lines and delivering it to homes and businesses",
+      "aliases": []
+    },
+    {
+      "id": 152,
+      "parent_id": 150,
+      "level": 3,
+      "name": "Power Distribution",
+      "path": "Utilities > Power Transmission and Distribution > Power Distribution",
+      "description": "Licensed supply of electricity to consumers in a city or area",
+      "aliases": []
+    },
+    {
+      "id": 151,
+      "parent_id": 150,
+      "level": 3,
+      "name": "Power Transmission",
+      "path": "Utilities > Power Transmission and Distribution > Power Transmission",
+      "description": "Building and operating high-voltage transmission lines and substations for regulated tariffs",
+      "aliases": []
+    },
+    {
+      "id": 153,
+      "parent_id": 150,
+      "level": 3,
+      "name": "Smart Metering Services",
+      "path": "Utilities > Power Transmission and Distribution > Smart Metering Services",
+      "description": "Installing and running smart electricity meters for utilities on long-term contracts",
+      "aliases": []
+    },
+    {
+      "id": 154,
+      "parent_id": 47,
+      "level": 2,
+      "name": "Renewable Power",
+      "path": "Utilities > Renewable Power",
+      "description": "Generating and selling electricity from solar, wind and hybrid plants",
+      "aliases": []
+    },
+    {
+      "id": 155,
+      "parent_id": 154,
+      "level": 3,
+      "name": "Solar Power",
+      "path": "Utilities > Renewable Power > Solar Power",
+      "description": "Solar parks and rooftop plants selling power under long-term contracts",
+      "aliases": []
+    },
+    {
+      "id": 156,
+      "parent_id": 47,
+      "level": 2,
+      "name": "Thermal Power",
+      "path": "Utilities > Thermal Power",
+      "description": "Generating electricity from coal, gas or lignite",
+      "aliases": []
+    },
+    {
+      "id": 157,
+      "parent_id": 156,
+      "level": 3,
+      "name": "Coal-Fired Power",
+      "path": "Utilities > Thermal Power > Coal-Fired Power",
+      "description": "Coal-based power plants selling electricity under long-term PPAs and in short-term markets",
+      "aliases": []
+    },
+    {
+      "id": 48,
+      "parent_id": 47,
+      "level": 2,
+      "name": "Waste Management",
+      "path": "Utilities > Waste Management",
+      "description": "Collection, treatment, recycling and disposal of waste",
+      "aliases": []
+    },
+    {
+      "id": 49,
+      "parent_id": 48,
+      "level": 3,
+      "name": "Municipal Solid Waste Management",
+      "path": "Utilities > Waste Management > Municipal Solid Waste Management",
+      "description": "Collecting, transporting and processing city waste for urban local bodies",
+      "aliases": []
+    }
+  ],
+  "pending_proposals": []
+}

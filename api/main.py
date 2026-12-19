@@ -1,0 +1,1078 @@
+"""Stock Sectors REST API (FastAPI) for the React UI.
+
+Run:  python -m uvicorn api.main:app --port 8000
+The Express server (server/index.js) starts this for you and proxies /api to it.
+
+Every endpoint calls the same backend functions as the CLI and the old Streamlit UI
+(stocksectors.ui_data, holds, importer, manual, proposals, taxonomy, ...). Long work
+(fetch, extract, import) runs as a background job with a live event stream: see jobs.py.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import sys
+import tempfile
+
+import pymupdf
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+ROOT = Path(__file__).resolve().parent.parent
+for p in (str(ROOT / "src"), str(ROOT)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
+
+from stocksectors import (cleanup, companies, db, download, extract, holds, importer,  # noqa: E402
+                          manual, pipeline, proposals, taxonomy, ui_data, validate)
+from stocksectors.config import get_config  # noqa: E402
+from stocksectors.holds import HoldError  # noqa: E402
+from stocksectors.proposals import ProposalError  # noqa: E402
+from stocksectors.taxonomy import TreeError  # noqa: E402
+
+from .jobs import Job, jobs  # noqa: E402
+from .logs import log  # noqa: E402
+
+app = FastAPI(title="Stock Sectors API", version="1.0")
+
+
+@app.on_event("startup")
+def _hello() -> None:
+    cfg = get_config()
+    log.info("API ready · database %s · data folder %s · logs also in logs/api.log",
+             cfg.rel(cfg.db_path), cfg.rel(cfg.paths.data))
+    try:   # downloads cut off by the last shutdown or crash: show them as holds
+        conn = db.connect(cfg.db_path, check_same_thread=False)
+        try:
+            stuck = holds.hold_stuck(conn)
+        finally:
+            conn.close()
+        if stuck:
+            log.warning("startup: %d downloads did not finish last time -> on hold "
+                        "(download_interrupted): %s", len(stuck), ", ".join(stuck[:15]))
+    except Exception:   # never stop the API for this
+        log.exception("startup: check for unfinished downloads failed")
+    try:   # holds made before OCR existed (or without Tesseract): check them again with OCR
+        start_ocr_recheck()
+    except Exception:
+        log.exception("startup: OCR re-check of held reports could not start")
+
+
+def _ocr_recheck_work(job: Job, conn) -> str:
+    counts: dict[str, int] = {}
+
+    def item(sym, fy, stage):
+        counts[stage] = counts.get(stage, 0) + 1
+        company = db.company_by_symbol(conn, sym)
+        row = db.get_stage(conn, company["id"], fy) if company else None
+        job.emit("on_hold" if stage == "on_hold" else "done_item", symbol=sym, fy=fy,
+                 stage=stage, detail=row["message"] if row is not None else None)
+        log.info("OCR re-check: %s %s -> %s", sym, fy, stage)
+    done = holds.recheck_with_ocr(conn, on_item=item)
+    return (f"Re-checked {len(done)} held reports with OCR: "
+            + (", ".join(f"{k} {v}" for k, v in counts.items()) or "nothing to do"))
+
+
+def start_ocr_recheck():
+    """Start a background job that re-checks held scanned reports with OCR (None: nothing)."""
+    from stocksectors import ocr
+    if not ocr.available() or jobs.running("extract"):
+        return None
+    job = jobs.start("extract", "Re-check held scanned reports with OCR", {}, _ocr_recheck_work)
+    log.info("startup: re-checking held scanned reports with OCR (job #%d)", job.id)
+    return job
+USER_ERRORS = (ProposalError, TreeError, HoldError, manual.ManualReportError,
+               extract.ExtractError, ValueError)
+
+
+async def _user_error(request: Request, exc: Exception):
+    """Known user errors -> 400 with the message as is (shown in the UI)."""
+    log.warning("%s %s refused: %s", request.method, request.url.path, exc)
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+async def _conflict(request: Request, exc: Exception):
+    """A job of that kind is already running."""
+    log.warning("%s %s refused: %s", request.method, request.url.path, exc)
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+for _cls in USER_ERRORS:
+    app.add_exception_handler(_cls, _user_error)
+app.add_exception_handler(RuntimeError, _conflict)
+
+
+# ------------------------------------------------------------------ helpers
+def get_conn() -> Iterator:
+    conn = db.connect(get_config().db_path, check_same_thread=False)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def clean(obj: Any) -> Any:
+    """JSON-safe copy: NaN/NA -> None, numpy scalars -> Python, DataFrame -> records."""
+    if isinstance(obj, pd.DataFrame):
+        return clean(obj.to_dict("records"))
+    if isinstance(obj, dict):
+        return {str(k): clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [clean(v) for v in obj]
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, (np.floating, float)):
+        f = float(obj)
+        return None if math.isnan(f) or math.isinf(f) else f
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, Path):
+        return str(obj)
+    if obj is pd.NA or obj is pd.NaT:
+        return None
+    return obj
+
+
+def _company(conn, company_id: int):
+    row = conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, f"company #{company_id} not found")
+    return row
+
+
+def _symbol_row(conn, symbol: str):
+    row = db.company_by_symbol(conn, symbol.upper())
+    if row is None:
+        raise HTTPException(404, f"{symbol}: not in the companies table")
+    return row
+
+
+def _fy(fy: str | None) -> str:
+    years = list(get_config().years)
+    if fy is None:
+        return years[0]
+    if fy not in years:
+        raise HTTPException(400, f"{fy}: not a configured year ({', '.join(years)})")
+    return fy
+
+
+def _company_dir(symbol: str) -> Path:
+    folder = (get_config().paths.data / symbol.upper()).resolve()
+    if folder.parent != get_config().paths.data.resolve():
+        raise HTTPException(400, "bad symbol")
+    return folder
+
+
+# ------------------------------------------------------------------ meta / sidebar
+@app.get("/api/meta")
+def meta(conn=Depends(get_conn)):
+    cfg = get_config()
+    foot = ui_data.footer(conn)
+    return clean({"years": list(cfg.years), "db_path": cfg.rel(cfg.db_path),
+                  "companies": foot["companies"], "last_import": foot["last_import"],
+                  "pending_proposals": conn.execute(
+                      "SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0],
+                  "open_holds": ui_data.open_holds_count(conn),
+                  "stages": pipeline.STAGES, "vscode_instruction": pipeline.VSCODE_INSTRUCTION,
+                  "queue_lines": len(pipeline.read_queue()),
+                  "share_move_points": cfg.alerts.share_move_points,
+                  "running_jobs": [j.public() for j in jobs.running()]})
+
+
+@app.get("/api/stocks")
+def stocks(conn=Depends(get_conn)):
+    """Every company in one list, whatever its sector (All stocks page)."""
+    return clean(ui_data.all_stocks(conn))
+
+
+@app.get("/api/companies")
+def company_list(conn=Depends(get_conn)):
+    return clean(ui_data.company_options(conn))
+
+
+# ------------------------------------------------------------------ dashboard
+@app.get("/api/dashboard")
+def dashboard(conn=Depends(get_conn)):
+    """Both years on one page: stage counts per year and sector growth."""
+    years = list(get_config().years)
+    counts = {y: dict(zip(*[ui_data.stage_counts(conn, y)[c] for c in ("stage", "count")]))
+              for y in years}
+    return clean({"years": years, "metrics": ui_data.dashboard_metrics(conn, years[0]),
+                  "stage_counts": [{"stage": st, **{y: counts[y].get(st, 0) for y in years}}
+                                   for st in pipeline.STAGES],
+                  "sectors": ui_data.sector_growth(conn),
+                  "latest_imports": ui_data.latest_imports(conn, 10),
+                  "alerts": ui_data.alerts(conn, 20),
+                  "to_extract": len(ui_data.downloaded_targets(conn)),
+                  "to_import": len(importer.files_to_import(conn))})
+
+
+@app.get("/api/report.xlsx")
+def report_xlsx(fy: str | None = None, conn=Depends(get_conn)):
+    fy = _fy(fy)
+    return Response(ui_data.classification_report(conn, fy),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="sector_report_{fy}.xlsx"'})
+
+
+# ------------------------------------------------------------------ sector tree
+@app.get("/api/tree")
+def tree(conn=Depends(get_conn)):
+    """Every approved node with companies, revenue of both years and growth
+    (the client builds the tree)."""
+    t = ui_data.tree_combined(conn)
+    parents = {n["parent_id"] for n in t["nodes"] if n["parent_id"] is not None}
+    aliases = ui_data.node_aliases(conn)
+    for n in t["nodes"]:
+        n["has_children"] = n["node_id"] in parents
+        n["aliases"] = aliases.get(n["node_id"], [])
+    return clean(t)
+
+
+@app.get("/api/tree/nodes/{node_id}")
+def node(node_id: int, conn=Depends(get_conn)):
+    d = ui_data.node_detail(conn, node_id, sorted(get_config().years)[-1])
+    if not d:
+        raise HTTPException(404, f"node #{node_id} not found")
+    return clean(d | {"node_id": node_id})
+
+
+@app.get("/api/tree/nodes/{node_id}/companies")
+def node_companies(node_id: int, min_share: float = 0.0, conn=Depends(get_conn)):
+    """Companies with a business in this node or anywhere below it, both years."""
+    return clean(ui_data.node_companies_combined(conn, node_id, min_share))
+
+
+@app.get("/api/nodes/options")
+def node_options(level: int | None = None, conn=Depends(get_conn)):
+    return clean(ui_data.node_options(conn, level))
+
+
+class NameBody(BaseModel):
+    name: str
+
+
+class MoveBody(BaseModel):
+    parent_id: int | None = None
+
+
+class TargetBody(BaseModel):
+    target_id: int
+
+
+@app.post("/api/nodes/{node_id}/rename")
+def node_rename(node_id: int, body: NameBody, conn=Depends(get_conn)):
+    taxonomy.rename_node(conn, node_id, body.name)
+    log.info("tree: node #%s renamed to '%s'", node_id, body.name)
+    return {"ok": True, "message": f"Renamed to {body.name}"}
+
+
+@app.post("/api/nodes/{node_id}/move")
+def node_move(node_id: int, body: MoveBody, conn=Depends(get_conn)):
+    taxonomy.move_node(conn, node_id, body.parent_id)
+    log.info("tree: node #%s moved under %s", node_id, body.parent_id or "top level")
+    return {"ok": True, "message": "Node moved"}
+
+
+@app.post("/api/nodes/{node_id}/merge")
+def node_merge(node_id: int, body: TargetBody, conn=Depends(get_conn)):
+    taxonomy.merge_nodes(conn, node_id, body.target_id)
+    log.info("tree: node #%s merged into #%s", node_id, body.target_id)
+    return {"ok": True, "message": "Nodes merged", "node_id": body.target_id}
+
+
+# ------------------------------------------------------------------ company (stock) page
+def _files(symbol: str) -> list[dict]:
+    folder = _company_dir(symbol)
+    if not folder.exists():
+        return []
+    out = []
+    for f in sorted(folder.iterdir()):
+        if f.is_file():
+            st = f.stat()
+            out.append({"name": f.name, "size": st.st_size,
+                        "modified": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                        "kind": f.suffix.lower().lstrip(".")})
+    return out
+
+
+@app.get("/api/company/{company_id}")
+def company(company_id: int, conn=Depends(get_conn)):
+    """Everything known about one stock, both years."""
+    row = _company(conn, company_id)
+    sym = row["symbol"]
+    cfg = get_config()
+    years = {}
+    for year in cfg.years:
+        biz = cfg.paths.data / sym / f"businesses_{year}.json"
+        years[year] = {"businesses_json": biz.exists(),
+                       "pages_txt": (cfg.paths.data / sym / f"pages_{year}.txt").exists(),
+                       "report_files": [p.name for p in extract.report_parts(cfg.paths.data / sym, year)],
+                       "nse_url": pipeline.nse_url(sym, year)}
+    fin = db_rows(conn, "SELECT * FROM company_financials WHERE company_id = ? ORDER BY "
+                        "fiscal_year DESC", (company_id,))
+    return clean({
+        "company": dict(row),
+        "header": ui_data.company_header(conn, company_id),
+        "revenue": ui_data.company_revenue(conn, company_id),
+        "exposure": {y: ui_data.company_exposure(conn, company_id, y) for y in cfg.years},
+        "businesses": {y: ui_data.company_businesses(conn, company_id, y) for y in cfg.years},
+        "share_changes": ui_data.company_share_changes(conn, company_id),
+        "share_years": sorted(cfg.years),
+        "notes": ui_data.company_notes(conn, company_id),
+        "pipeline": ui_data.company_pipeline(conn, company_id),
+        "holds": [dict(h) for h in holds.list_holds(conn, ["waiting_owner", "blocked", "retrying",
+                                                           "resolved", "skipped"], sym)],
+        "financials": fin, "files": _files(sym), "years": years,
+        "proposals_waiting": int(conn.execute(
+            "SELECT COUNT(*) FROM company_links WHERE company_id = ? AND proposal_id IS NOT NULL",
+            (company_id,)).fetchone()[0])})
+
+
+def db_rows(conn, sql: str, params: tuple = ()) -> list[dict]:
+    try:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    except Exception:
+        return []
+
+
+class WatchBody(BaseModel):
+    on: bool
+
+
+@app.post("/api/company/{company_id}/watchlist")
+def set_watch(company_id: int, body: WatchBody, conn=Depends(get_conn)):
+    _company(conn, company_id)
+    companies.set_watchlist(conn, company_id, body.on)
+    log.info("watchlist: company #%s %s", company_id, "added" if body.on else "removed")
+    return {"ok": True}
+
+
+class NoteBody(BaseModel):
+    body: str
+
+
+@app.post("/api/company/{company_id}/notes")
+def add_note(company_id: int, body: NoteBody, conn=Depends(get_conn)):
+    _company(conn, company_id)
+    companies.add_note(conn, company_id, body.body)
+    log.info("note added to company #%s", company_id)
+    return {"ok": True, "message": "Note added"}
+
+
+class LinkMoveBody(BaseModel):
+    node_id: int
+
+
+@app.post("/api/links/{link_id}/move")
+def move_link(link_id: int, body: LinkMoveBody, conn=Depends(get_conn)):
+    taxonomy.edit_link(conn, link_id, body.node_id)
+    log.info("business link #%s moved to node #%s", link_id, body.node_id)
+    return {"ok": True, "message": "Business moved"}
+
+
+@app.get("/api/files/{symbol}/{name}")
+def get_file(symbol: str, name: str):
+    """A file from data/<SYMBOL>/ (PDF opens in the browser; add #page=N)."""
+    folder = _company_dir(symbol)
+    path = (folder / name).resolve()
+    if path.parent != folder or not path.is_file():
+        raise HTTPException(404, f"{name} not found for {symbol}")
+    media = {".pdf": "application/pdf", ".json": "application/json", ".txt": "text/plain; charset=utf-8",
+             ".csv": "text/csv; charset=utf-8", ".md": "text/plain; charset=utf-8"}.get(
+        path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media,
+                        headers={"Content-Disposition": f'inline; filename="{path.name}"'})
+
+
+# ------------------------------------------------------------------ businesses JSON editor
+def _biz_path(symbol: str, fy: str) -> Path:
+    return _company_dir(symbol) / f"businesses_{_fy(fy)}.json"
+
+
+@app.get("/api/businesses/{symbol}/{fy}")
+def get_businesses(symbol: str, fy: str, conn=Depends(get_conn)):
+    row = _symbol_row(conn, symbol)
+    path = _biz_path(row["symbol"], fy)
+    stage = db.get_stage(conn, row["id"], fy)
+    return clean({
+        "symbol": row["symbol"], "fy": fy, "exists": path.exists(),
+        "text": path.read_text(encoding="utf-8") if path.exists() else None,
+        "modified": datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")
+        if path.exists() else None,
+        "backup_exists": path.with_suffix(".json.bak").exists(),
+        "stage": stage["stage"] if stage else None,
+        "stage_message": stage["message"] if stage else None,
+        "hold": dict(h) if (h := holds.open_hold(conn, row["symbol"], fy)) else None,
+        "template": json.dumps({"symbol": row["symbol"], "fiscal_year": fy, "source": "owner",
+                                "businesses": [{"business_name": "", "evidence_page": 0,
+                                                "confidence": 1.0, "is_main_business": True,
+                                                "path": [{"level": 1, "name": ""}]}]}, indent=2)})
+
+
+class BizBody(BaseModel):
+    text: str
+    run_import: bool = True
+    replace_manual: bool = True
+
+
+def _validate_text(conn, symbol: str, fy: str, text: str) -> tuple[dict | None, list[str]]:
+    """Parse + schema + tree-path checks, exactly as the importer does."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        return None, [f"JSON does not parse: line {e.lineno}, column {e.colno}: {e.msg}"]
+    tmp = Path(tempfile.mkdtemp(prefix="biz_")) / f"businesses_{fy}.json"
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        importer.load_and_validate(conn, tmp, symbol, fy)
+    except importer.ImportFailed as e:
+        return data, [str(e)]
+    finally:
+        tmp.unlink(missing_ok=True)
+        tmp.parent.rmdir()
+    return data, []
+
+
+@app.post("/api/businesses/{symbol}/{fy}/validate")
+def validate_businesses(symbol: str, fy: str, body: BizBody, conn=Depends(get_conn)):
+    row = _symbol_row(conn, symbol)
+    data, errors = _validate_text(conn, row["symbol"], _fy(fy), body.text)
+    summary = None
+    if data and isinstance(data.get("businesses"), list):
+        revs = [b.get("revenue_cr") for b in data["businesses"] if isinstance(b, dict)]
+        known = [r for r in revs if isinstance(r, (int, float))]
+        total = data.get("total_revenue_cr")
+        summary = {"businesses": len(revs), "revenue_sum": round(sum(known), 2) if known else None,
+                   "total_revenue_cr": total,
+                   "coverage_pct": round(sum(known) / total * 100, 1)
+                   if known and isinstance(total, (int, float)) and total else None,
+                   "needs_owner": data.get("needs_owner"), "source": data.get("source", "ai")}
+    return {"ok": not errors, "errors": errors, "summary": summary}
+
+
+@app.put("/api/businesses/{symbol}/{fy}")
+def save_businesses(symbol: str, fy: str, body: BizBody, conn=Depends(get_conn)):
+    """Validate, keep the old file as .json.bak, save, and (by default) import it."""
+    row = _symbol_row(conn, symbol)
+    sym, fy = row["symbol"], _fy(fy)
+    data, errors = _validate_text(conn, sym, fy, body.text)
+    if errors:
+        raise HTTPException(400, "Not saved: " + "; ".join(errors))
+    path = _biz_path(sym, fy)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.replace(path.with_suffix(".json.bak"))
+    path.write_text(body.text, encoding="utf-8")
+    log.info("businesses: %s saved (old file kept as .json.bak)", get_config().rel(path))
+    if not body.run_import:
+        return {"ok": True, "status": "saved", "message": f"Saved {path.name} (not imported)"}
+    stage = db.get_stage(conn, row["id"], fy)
+    if stage and stage["stage"] == "on_hold" and holds.open_hold(conn, sym, fy):
+        r = holds.resume(conn, sym, fy)          # a classify hold re-imports the edited file
+        log.info("businesses: %s %s hold resumed -> %s: %s", sym, fy, r.stage, r.message)
+        if r.stage != "on_hold":
+            jobs.mark_fixed(sym, fy, "businesses JSON edited and imported")
+        return {"ok": r.stage != "on_hold", "status": r.stage, "message": r.message}
+    r = importer.import_file(conn, path, replace_manual=body.replace_manual)
+    log.info("businesses: import %s", r.summary())
+    if r.status == "imported":
+        jobs.mark_fixed(sym, fy, "businesses JSON edited and imported")
+    return {"ok": r.status == "imported", "status": r.status, "message": r.summary(),
+            "warnings": r.warnings, "alerts": r.alerts}
+
+
+@app.post("/api/businesses/{symbol}/{fy}/restore-backup")
+def restore_backup(symbol: str, fy: str, conn=Depends(get_conn)):
+    row = _symbol_row(conn, symbol)
+    path = _biz_path(row["symbol"], fy)
+    bak = path.with_suffix(".json.bak")
+    if not bak.exists():
+        raise HTTPException(404, "no backup file")
+    text = bak.read_text(encoding="utf-8")
+    return {"text": text}
+
+
+# ------------------------------------------------------------------ approvals
+@app.get("/api/proposals")
+def proposal_list(company_id: int | None = None, level: int | None = None,
+                  conn=Depends(get_conn)):
+    return clean({"proposals": ui_data.pending_proposals(conn, company_id, level),
+                  "companies": ui_data.proposal_companies(conn),
+                  "total": int(conn.execute("SELECT COUNT(*) FROM proposals WHERE "
+                                            "status='pending'").fetchone()[0])})
+
+
+@app.post("/api/proposals/{pid}/approve")
+def proposal_approve(pid: int, branch: bool = False, conn=Depends(get_conn)):
+    (proposals.approve_branch if branch else proposals.approve)(conn, pid)
+    log.info("approval: proposal #%s approved%s", pid, " with sub-levels" if branch else "")
+    return {"ok": True, "message": "Approved" + (" with sub-levels" if branch else "")}
+
+
+@app.post("/api/proposals/{pid}/rename")
+def proposal_rename(pid: int, body: NameBody, conn=Depends(get_conn)):
+    proposals.rename(conn, pid, body.name)
+    log.info("approval: proposal #%s approved as '%s'", pid, body.name)
+    return {"ok": True, "message": f"Approved as '{body.name}'"}
+
+
+@app.post("/api/proposals/{pid}/merge")
+def proposal_merge(pid: int, body: TargetBody, conn=Depends(get_conn)):
+    proposals.merge(conn, pid, body.target_id)
+    log.info("approval: proposal #%s merged into node #%s", pid, body.target_id)
+    return {"ok": True, "message": "Merged"}
+
+
+@app.post("/api/proposals/{pid}/reject")
+def proposal_reject(pid: int, conn=Depends(get_conn)):
+    proposals.reject(conn, pid)
+    log.info("approval: proposal #%s rejected (with its children)", pid)
+    return {"ok": True, "message": "Rejected with its children"}
+
+
+class BulkBody(BaseModel):
+    ids: list[int]
+    branch: bool = False
+
+
+@app.post("/api/proposals/bulk-approve")
+def proposal_bulk(body: BulkBody, conn=Depends(get_conn)):
+    levels = dict(conn.execute(f"SELECT id, proposed_level FROM proposals WHERE id IN "
+                               f"({','.join('?' * len(body.ids))})", body.ids).fetchall()
+                  ) if body.ids else {}
+    done, failed = [], []
+    for pid in sorted(body.ids, key=lambda i: levels.get(i, 9)):
+        try:
+            status = conn.execute("SELECT status FROM proposals WHERE id = ?", (pid,)).fetchone()
+            if status is None or status[0] != "pending":
+                continue
+            (proposals.approve_branch if body.branch else proposals.approve)(conn, pid)
+            done.append(pid)
+        except (ProposalError, TreeError, ValueError) as e:
+            failed.append(f"#{pid}: {e}")
+    log.info("approval: bulk approved %d%s", len(done), f"; failed: {failed}" if failed else "")
+    return {"ok": not failed, "approved": len(done), "failed": failed,
+            "message": f"Approved {len(done)}" + (f"; failed {len(failed)}" if failed else "")}
+
+
+# ------------------------------------------------------------------ holds
+@app.get("/api/holds")
+def hold_list(status: str | None = None, conn=Depends(get_conn)):
+    if not jobs.running("fetch"):   # a fetch stopped or crashed earlier: hold its leftovers
+        stuck = holds.hold_stuck(conn, min_age_minutes=10)
+        if stuck:
+            log.warning("hold: %d downloads did not finish -> on hold (download_interrupted): %s",
+                        len(stuck), ", ".join(stuck[:15]))
+    return clean(ui_data.holds(conn, status))
+
+
+class HoldNote(BaseModel):
+    note: str = ""
+
+
+@app.post("/api/holds/{hold_id}/note")
+def hold_note(hold_id: int, body: HoldNote, conn=Depends(get_conn)):
+    holds.add_note(conn, hold_id, body.note)
+    conn.commit()
+    log.info("hold #%s: note saved", hold_id)
+    return {"ok": True, "message": "Note saved"}
+
+
+class HoldAction(BaseModel):
+    symbol: str
+    fy: str
+    force: bool = False
+    note: str | None = None
+
+
+@app.post("/api/holds/resume")
+def hold_resume(body: HoldAction, conn=Depends(get_conn)):
+    log.info("hold: resume %s %s%s ...", body.symbol, body.fy, " (force)" if body.force else "")
+    r = holds.resume(conn, body.symbol, body.fy, force=body.force, note=body.note or None)
+    log.log(30 if r.stage == "on_hold" else 20, "hold: %s %s -> %s: %s", r.symbol, r.fy, r.stage, r.message)
+    if r.stage != "on_hold":
+        jobs.mark_fixed(r.symbol, r.fy, f"resumed -> {r.stage}")
+    return {"ok": r.stage != "on_hold", "stage": r.stage,
+            "message": (f"{r.symbol} {r.fy} is still on hold: {r.message}" if r.stage == "on_hold"
+                        else f"{r.symbol} {r.fy}: {r.stage}. {r.message}")}
+
+
+@app.post("/api/holds/skip")
+def hold_skip(body: HoldAction, conn=Depends(get_conn)):
+    holds.skip(conn, body.symbol, body.fy, body.note or None)
+    log.info("hold: %s %s skipped (left out)", body.symbol, body.fy)
+    jobs.mark_fixed(body.symbol, body.fy, "skipped by you")
+    return {"ok": True, "message": f"{body.symbol} {body.fy} left out"}
+
+
+class SectorsBody(BaseModel):
+    symbol: str
+    fy: str
+    data: dict
+
+
+@app.post("/api/holds/set-sectors")
+def hold_set_sectors(body: SectorsBody, conn=Depends(get_conn)):
+    r = holds.set_sectors(conn, body.symbol, body.fy, body.data)
+    log.info("hold: own sectors for %s %s: %s", body.symbol, body.fy, r.summary())
+    if r.status == "imported":
+        jobs.mark_fixed(body.symbol, body.fy, "your own sectors imported")
+    return {"ok": r.status == "imported", "message": r.summary()}
+
+
+# ------------------------------------------------------------------ pipeline
+@app.get("/api/pipeline")
+def pipeline_list(fy: str | None = None, stages: str = "", search: str = "", page: int = 1,
+                  page_size: int = 50, conn=Depends(get_conn)):
+    fy = _fy(fy) if fy else None          # no fy = both years
+    st = tuple(s for s in stages.split(",") if s)
+    rows, total = ui_data.pipeline_rows(conn, st, fy, search, page, page_size)
+    return clean({"rows": rows, "total": total,
+                  "counts": ui_data.pipeline_stage_counts(conn, st, fy, search)})
+
+
+@app.get("/api/needs-input")
+def needs_input(fy: str | None = None, conn=Depends(get_conn)):
+    return clean(manual.needs_input(conn, _fy(fy) if fy else None))
+
+
+YEAR_PATTERNS = (r"{s}\s*[-\u2013/]\s*(?:20)?{e2}\b", r"31(?:st)?\s+march,?\s+{e}",
+                 r"march\s+31,?\s+{e}", r"year\s+ended\s+.{{0,20}}{e}")
+
+
+def detect_fy(data: bytes) -> str | None:
+    """The configured year a report covers, from the text of its first pages
+    ('2025-26', '31 March 2026' ... -> FY26); None when unclear."""
+    import re
+
+    import pymupdf
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            text = " ".join(doc[i].get_text("text") for i in range(min(15, doc.page_count)))
+    except Exception:
+        return None
+    text = text.lower()
+    scores = {}
+    for fy in get_config().years:
+        end = 2000 + int(fy[2:])
+        pats = [p.format(s=end - 1, e=end, e2=str(end)[2:]) for p in YEAR_PATTERNS]
+        scores[fy] = sum(len(re.findall(p, text)) for p in pats)
+    best = sorted(scores.items(), key=lambda kv: -kv[1])
+    if not best or best[0][1] == 0 or (len(best) > 1 and best[0][1] == best[1][1]):
+        return None
+    return best[0][0]
+
+
+def _upload_result(r, names: str, detected: str | None, ok: bool, stage: str, tail: str) -> dict:
+    saved = ", ".join(get_config().rel(f) for f in r.files)
+    year = f" (year detected from the PDF: {detected})" if detected else ""
+    return {"ok": ok, "stage": stage, "pages": r.pages, "fy": r.fy, "saved_as": saved,
+            "message": f"{r.symbol} {r.fy}{year}: {names} checked ({r.pages} pages) and saved as "
+                       f"{saved}; {tail}"}
+
+
+class WrongFile(Exception):
+    """The uploaded PDF looks like another company's report."""
+
+
+def _wrong_company(conn, sym: str, name: str, data: bytes) -> str | None:
+    """Catch the easy mix-up of picking another company's PDF from Downloads: the file is
+    byte-for-byte another stock's report, or the company is not named on its first pages."""
+    data_dir = get_config().paths.data
+    for f in data_dir.glob("*/annual_report_FY*.pdf"):
+        if f.parent.name != sym and f.stat().st_size == len(data) and f.read_bytes() == data:
+            other = conn.execute("SELECT name FROM companies WHERE symbol = ?",
+                                 (f.parent.name,)).fetchone()
+            return (f"This is not {sym}'s report: it is the same file as "
+                    f"data/{f.parent.name}/{f.name}"
+                    f"{' (' + other[0] + ')' if other else ''}. Choose the right PDF.")
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            texts = [doc[i].get_text() for i in range(min(validate.NAME_PAGES, doc.page_count))]
+    except Exception:
+        return None   # damaged files are reported by the page check
+    if not any(t.strip() for t in texts) or validate.name_on_pages(name, sym, texts):
+        return None   # scanned cover (no text) is left to the later checks
+    first = " ".join(" ".join(t.split()) for t in texts)[:160]
+    return (f"'{name}' / {sym} is not named on the first {validate.NAME_PAGES} pages, so this "
+            f"looks like another company's report. Its first page reads: \"{first}…\". "
+            f"If it really is {sym}'s report, tick \"Upload anyway\".")
+
+
+@app.post("/api/reports/upload")
+async def upload_report(symbol: str = Form(...), fy: str = Form(...),
+                        files: list[UploadFile] = File(...), anyway: bool = Form(False)):
+    """Add an annual report by hand (replaces a damaged / failed download).
+
+    Every page is read before it is accepted; the old file is kept as *.bak; the pages are
+    extracted right away. An open hold for that year is resumed with the new file.
+    """
+    payload = [(f.filename or "report.pdf", await f.read()) for f in files]
+    log.info("upload: %s %s received %s", symbol.upper(), fy,
+             ", ".join(f"{n} ({len(b) / 1e6:.1f} MB)" for n, b in payload))
+    detected = None
+    if fy == "auto":
+        detected = await asyncio.to_thread(detect_fy, payload[0][1])
+        if detected is None:
+            raise HTTPException(400, "Could not tell the year from the PDF (no '2025-26' / "
+                                     "'31 March 2026' on the first pages). Choose the year.")
+        fy = detected
+        log.info("upload: year read from the PDF: %s", fy)
+    fy = _fy(fy)
+    names = ", ".join(n for n, _ in payload)
+
+    def work() -> dict:
+        conn = db.connect(get_config().db_path, check_same_thread=False)
+        try:
+            row = _symbol_row(conn, symbol)
+            sym = row["symbol"]
+            if not anyway:
+                problem = _wrong_company(conn, sym, row["name"], payload[0][1])
+                if problem:
+                    raise WrongFile(problem)
+            h = holds.open_hold(conn, sym, fy)
+            if h is not None and h["step"] != "classify":
+                r = manual.attach_report(conn, sym, fy, payload, run_extract=False)
+                res = holds.resume(conn, sym, fy)
+                return _upload_result(r, names, detected, res.stage not in ("on_hold",),
+                                      res.stage, f"hold resumed -> {res.stage}. {res.message}")
+            r = manual.attach_report(conn, sym, fy, payload)
+            ok = r.stage == "extracted"
+            return _upload_result(r, names, detected, ok, r.stage,
+                                  f"pages extracted ({r.message}). Re-queue it for the AI step."
+                                  if ok else f"but {r.stage}: {r.message}")
+        finally:
+            conn.close()
+
+    try:
+        out = await asyncio.to_thread(work)
+    except WrongFile as e:
+        log.warning("upload: %s %s refused (wrong company?): %s", symbol.upper(), fy, e)
+        raise HTTPException(422, str(e))
+    except manual.ManualReportError as e:
+        log.warning("upload: %s %s refused: %s", symbol.upper(), fy, e)
+        raise
+    log.log(20 if out["ok"] else 30, "upload: %s", out["message"])
+    if out["ok"]:
+        jobs.mark_fixed(symbol, fy, f"PDF uploaded and saved as {out['saved_as']}")
+    return out
+
+
+class Item(BaseModel):
+    company_id: int
+    fy: str
+
+
+class ItemsBody(BaseModel):
+    items: list[Item]
+
+
+@app.post("/api/pipeline/requeue")
+def pipeline_requeue(body: ItemsBody, conn=Depends(get_conn)):
+    lines, errors = [], []
+    for it in body.items:
+        try:
+            lines.append(pipeline.requeue(conn, it.company_id, _fy(it.fy)))
+        except ValueError as e:
+            errors.append(str(e))
+    log.info("pipeline: re-queued %s%s", ", ".join(lines) or "nothing", f"; errors: {errors}" if errors else "")
+    return {"ok": not errors, "message": f"Re-queued {len(lines)}: {', '.join(lines)}. Tell "
+            f"Claude in VS Code: {pipeline.VSCODE_INSTRUCTION}" + (
+                f" Errors: {'; '.join(errors)}" if errors else "")}
+
+
+@app.post("/api/pipeline/delete-reports")
+def pipeline_delete(body: ItemsBody, conn=Depends(get_conn)):
+    r = cleanup.cleanup(conn, dry_run=False, pairs=[(it.company_id, _fy(it.fy)) for it in body.items])
+    kept = f"; kept: {'; '.join(r.skipped)}" if r.skipped else ""
+    log.info("pipeline: deleted %d report files (%s MB)%s", len(r.files), r.mb, kept)
+    return {"ok": True, "message": f"Deleted {len(r.files)} files, freed {r.mb} MB{kept}"}
+
+
+class QueueBody(BaseModel):
+    limit: int = 10
+
+
+@app.post("/api/queue")
+def build_queue(body: QueueBody, conn=Depends(get_conn)):
+    taxonomy.export_taxonomy(conn)
+    added = pipeline.build_queue(conn, body.limit)
+    log.info("queue: added %s; queue.txt has %d lines. Next: tell Claude '%s'",
+             ", ".join(added) or "nothing", len(pipeline.read_queue()), pipeline.VSCODE_INSTRUCTION)
+    return {"ok": True, "added": added, "queue_lines": len(pipeline.read_queue()),
+            "instruction": pipeline.VSCODE_INSTRUCTION,
+            "message": f"Queued {len(added)} symbol-years ({len(pipeline.read_queue())} in queue.txt)"}
+
+
+class CleanupBody(BaseModel):
+    dry_run: bool = True
+
+
+@app.post("/api/cleanup")
+def run_cleanup(body: CleanupBody, conn=Depends(get_conn)):
+    r = cleanup.cleanup(conn, dry_run=body.dry_run)
+    log.info("cleanup%s: %d files, %s MB", " preview" if body.dry_run else "", len(r.files), r.mb)
+    return {"ok": True, "files": len(r.files), "mb": r.mb, "skipped": r.skipped[:50],
+            "message": f"{'Would delete' if body.dry_run else 'Deleted'} {len(r.files)} files, {r.mb} MB"}
+
+
+# ------------------------------------------------------------------ watchlist
+@app.get("/api/watchlist")
+def watchlist(conn=Depends(get_conn)):
+    older, newer = sorted(get_config().years)
+    return clean({"older": older, "newer": newer, "rows": ui_data.watchlist_rows(conn)})
+
+
+# ------------------------------------------------------------------ jobs (live progress)
+class FetchBody(BaseModel):
+    symbols: list[str] = []
+    series: list[str] = []
+    limit: int | None = None
+    recheck: bool = False
+    ask: bool = False         # ignored: a fetch never waits for you (failures go on hold)
+
+
+def _fetch_work(body: FetchBody):
+    def work(job: Job, conn) -> str:
+        syms = {s.strip().upper() for s in body.symbols if s.strip()} or None
+        r = download.fetch_reports(
+            conn, symbols=syms, series=body.series or None, limit=body.limit,
+            recheck=body.recheck, log=job.log,   # never asks: NSE -> Screener -> hold, next company
+            on_event=lambda e: _fetch_event(job, e), should_stop=lambda: job.stop_requested)
+        parts = ", ".join(f"{k} {v}" for k, v in r.counts.items()) or "nothing to download"
+        held = f"; on hold: {', '.join(r.held)}" if r.held else ""
+        return ("Stopped. " if r.stopped else "") + parts + held
+    return work
+
+
+def _fetch_event(job: Job, e: dict) -> None:
+    e = dict(e)
+    kind = e.pop("type")
+    if kind == "company":
+        job.progress = {"i": e["i"], "n": e["n"], "symbol": e["symbol"]}
+        for fy in e.get("years", []):
+            job.emit("downloading", symbol=e["symbol"], fy=fy)
+        return
+    job.emit(kind, **e)
+
+
+@app.post("/api/jobs/fetch")
+def start_fetch(body: FetchBody):
+    label = ", ".join(body.symbols) if body.symbols else (
+        f"first {body.limit}" if body.limit else "all companies")
+    job = jobs.start("fetch", f"Fetch reports ({label})", body.model_dump(), _fetch_work(body))
+    return job.public()
+
+
+class RetryDownload(BaseModel):
+    symbol: str
+    fy: str
+
+
+@app.post("/api/jobs/retry-download")
+def retry_download(body: RetryDownload, conn=Depends(get_conn)):
+    """Close a download hold and fetch that company again, live."""
+    row = _symbol_row(conn, body.symbol)
+    sym = row["symbol"]
+    busy = jobs.running("fetch")
+    if busy:   # refuse before touching the hold or the manifest
+        raise HTTPException(409, f"A fetch job is already running (job #{busy[0].id}). Wait "
+                                 f"for it to finish, then click Retry download on {sym} {body.fy} again.")
+    h = holds.open_hold(conn, sym, body.fy)
+    if h is not None:
+        if h["step"] != "download":
+            raise HTTPException(400, f"{sym} {body.fy}: the hold is at step {h['step']}, not "
+                                     "download. Use Resume or upload a report.")
+        holds.resolve(conn, sym, body.fy, "retry download from the web UI")
+        log.info("hold: %s %s closed for a new download try", sym, body.fy)
+        db.set_stage(conn, row["id"], body.fy, "pending", "Retrying download (web UI)")
+    elif db.get_stage(conn, row["id"], body.fy) and \
+            db.get_stage(conn, row["id"], body.fy)["stage"] in ("not_filed", "pending"):
+        db.set_stage(conn, row["id"], body.fy, "pending", "Retrying download (web UI)")
+    if download.forget_manifest(sym, body.fy):   # else an old manifest row skips the year
+        log.info("retry: %s %s removed from data/manifest.csv so it is fetched again",
+                 sym, body.fy)
+    fb = FetchBody(symbols=[sym])
+    job = jobs.start("fetch", f"Retry download {sym} {body.fy}", fb.model_dump(), _fetch_work(fb))
+    return job.public()
+
+
+class ExtractBody(BaseModel):
+    symbols: list[str] = []
+    fy: str | None = None
+    force: bool = False
+
+
+@app.post("/api/jobs/ocr-recheck")
+def ocr_recheck():
+    from stocksectors import ocr
+    if not ocr.available():
+        raise HTTPException(400, ocr.unavailable_reason())
+    job = start_ocr_recheck()
+    if job is None:
+        raise HTTPException(409, "An extract job is already running. Wait for it or stop it.")
+    return job.public()
+
+
+@app.post("/api/jobs/extract")
+def start_extract(body: ExtractBody, conn=Depends(get_conn)):
+    if body.symbols:
+        fys = [_fy(body.fy)] if body.fy else list(get_config().years)
+        targets = [(s.upper(), fy, "downloaded") for s in body.symbols for fy in fys]
+    else:
+        targets = ui_data.downloaded_targets(conn)
+
+    def work(job: Job, conn) -> str:
+        counts: dict[str, int] = {}
+        for i, (sym, fy, *rest) in enumerate(targets, 1):
+            if job.stop_requested:
+                break
+            job.progress = {"i": i, "n": len(targets), "symbol": sym}
+            job.emit("working", symbol=sym, fy=fy)
+            try:
+                stage = holds.extract_one(conn, sym, fy, rest[0] if rest else "downloaded",
+                                          force=body.force)
+                detail = None
+                company = db.company_by_symbol(conn, sym)
+                row = db.get_stage(conn, company["id"], fy) if company else None
+                if row is not None:
+                    detail = row["message"]
+                job.emit("on_hold" if stage == "on_hold" else "done_item", symbol=sym, fy=fy,
+                         stage=stage, detail=detail)
+            except Exception as e:
+                stage = "error"
+                job.emit("error", symbol=sym, fy=fy, detail=str(e))
+            counts[stage] = counts.get(stage, 0) + 1
+        return f"Extracted {len(targets)}: " + (", ".join(f"{k} {v}" for k, v in counts.items())
+                                                or "nothing to do")
+
+    job = jobs.start("extract", f"Extract {len(targets)} reports", body.model_dump(), work)
+    return job.public()
+
+
+class ImportBody(BaseModel):
+    symbols: list[str] = []
+    fy: str | None = None
+    replace_manual: bool = False
+
+
+@app.post("/api/jobs/import")
+def start_import(body: ImportBody, conn=Depends(get_conn)):
+    if body.symbols:
+        data = get_config().paths.data
+        fys = [_fy(body.fy)] if body.fy else list(get_config().years)
+        paths = [data / s.upper() / f"businesses_{fy}.json" for s in body.symbols for fy in fys]
+        paths = [p for p in paths if p.exists()]
+    else:
+        paths = importer.files_to_import(conn)
+
+    def work(job: Job, conn) -> str:
+        pipeline.mark_ai_done(conn)
+        ok = failed = 0
+        confirm = []
+        for i, path in enumerate(paths, 1):
+            if job.stop_requested:
+                break
+            sym, fy = path.parent.name, path.stem.split("_")[-1]
+            job.progress = {"i": i, "n": len(paths), "symbol": sym}
+            r = importer.import_file(conn, path, replace_manual=body.replace_manual)
+            state = {"imported": "done_item", "needs_confirmation": "needs_confirmation",
+                     "on_hold": "on_hold"}.get(r.status, "error")
+            job.emit(state, symbol=sym, fy=fy, detail=r.summary())
+            if r.status == "imported":
+                ok += 1
+            elif r.status == "needs_confirmation":
+                confirm.append(f"{sym} {fy}")
+            else:
+                failed += 1
+        return (f"Imported {ok}, failed/held {failed}, waiting for confirmation {len(confirm)}"
+                + (f" ({', '.join(confirm)}: import again with 'replace manual edits')"
+                   if confirm else ""))
+
+    job = jobs.start("import", f"Import {len(paths)} files", body.model_dump(), work)
+    return job.public()
+
+
+@app.get("/api/jobs")
+def job_list():
+    return jobs.list()
+
+
+@app.get("/api/jobs/{job_id}")
+def job_get(job_id: int):
+    try:
+        return jobs.get(job_id).public(with_events=True)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+
+
+class AnswerBody(BaseModel):
+    choice: str
+
+
+@app.post("/api/jobs/{job_id}/answer")
+def job_answer(job_id: int, body: AnswerBody):
+    try:
+        jobs.get(job_id).answer(body.choice)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/stop")
+def job_stop(job_id: int):
+    try:
+        jobs.get(job_id).request_stop()
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    return {"ok": True}
+
+
+@app.get("/api/jobs/{job_id}/events")
+async def job_events(job_id: int, request: Request, after: int = 0):
+    """Server-Sent Events: every job event as it happens, then 'finished'."""
+    try:
+        job = jobs.get(job_id)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    last_id = request.headers.get("last-event-id")
+    start = int(last_id) if last_id and last_id.isdigit() else after
+
+    async def stream():
+        sent = start
+        idle = 0.0
+        yield "retry: 2000\n\n"
+        while True:
+            if await request.is_disconnected():
+                return
+            new = job.events[sent:]
+            for ev in new:
+                sent = ev["seq"]
+                yield f"id: {ev['seq']}\nevent: job\ndata: {json.dumps(clean(ev))}\n\n"
+            if new:
+                idle = 0.0
+            if job.status != "running" and sent >= len(job.events):
+                yield "event: end\ndata: {}\n\n"
+                return
+            await asyncio.sleep(0.25)
+            idle += 0.25
+            if idle >= 15:
+                idle = 0.0
+                yield ": keep-alive\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
