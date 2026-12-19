@@ -19,3 +19,9 @@ export function datetime(v) {
     : d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 export const bytes = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+
+// A positive whole-number id from the URL ("?node=12"), or null for anything else.
+export function idParam(v) {
+  const n = Number(v);
+  return v && Number.isInteger(n) && n > 0 ? n : null;
+}

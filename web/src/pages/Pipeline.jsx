@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import UploadReport from "../components/UploadReport";
 import { Card, ConfirmButton, ErrorBox, Loading, StageBadge } from "../components/ui";
-import { useApp, useData } from "../context";
+import { useApp, useApi } from "../context";
 import { date, datetime } from "../format";
 
 const PAGE = 50;
@@ -18,9 +18,8 @@ export default function Pipeline() {
   const [sel, setSel] = useState(new Set());
   useEffect(() => { const t = setTimeout(() => { setQ(search); setPage(1); }, 300); return () => clearTimeout(t); }, [search]);
   useEffect(() => setSel(new Set()), [stages, q, page]);
-  const { data, error, loading } = useData(
-    () => api(`/api/pipeline?stages=${stages.join(",")}&search=${encodeURIComponent(q)}&page=${page}&page_size=${PAGE}`),
-    [stages.join(","), q, page]);
+  const { data, error, loading } = useApi(
+    `/api/pipeline?stages=${stages.join(",")}&search=${encodeURIComponent(q)}&page=${page}&page_size=${PAGE}`);
   const key = (r) => `${r.company_id}|${r.fy}`;
 
   const rows = data?.rows || [];
@@ -91,9 +90,9 @@ export default function Pipeline() {
 }
 
 function NeedsInput() {
-  const { data: rows } = useData(() => api("/api/needs-input"), []);
+  const { data: rows } = useApi("/api/needs-input");
   const [upload, setUpload] = useState(null);
-  const { data: companies } = useData(() => api("/api/companies"), []);
+  const { data: companies } = useApi("/api/companies");
   const [open, setOpen] = useState(false);
   const n = rows?.length || 0;
   return (

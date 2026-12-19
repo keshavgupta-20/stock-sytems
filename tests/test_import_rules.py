@@ -212,3 +212,16 @@ def test_report_companies_sheet(cfg, conn):
     clean = comp.iloc[1]
     assert clean["Revenue coverage %"] == 100.0 and pd.isna(clean["Flags"])
     assert clean["Revenue table used"] == "segment_note"
+
+
+def test_report_companies_nan_flags_are_not_flags():
+    """B13: a missing flag value from pandas is NaN; it must not become the flag 'nan'."""
+    row = {"Symbol": "AAACLEAN", "Company": "Clean", "FY": "FY26", "Role": "Primary",
+           "Main business": True, "Share of company revenue %": 100.0, "Sector": "S",
+           "Sub-sector": "SS", "_company_flags": float("nan"), "Flags": float("nan"),
+           "Growth flag": None, "Business": "Only", "_coverage": 100.0,
+           "_tables": "segment_note", "Status": "Approved",
+           "Company total revenue (Rs cr)": 10.0}
+    biz_df = pd.DataFrame([row])
+    out = report.companies(biz_df)
+    assert out.iloc[0]["Flags"] == ""

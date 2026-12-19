@@ -43,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
     "validate": {"min_pages_main": 60, "min_pages_sme": 30, "min_ratio_vs_other_year": 0.5,
                  "min_text_pages_share": 0.7},
     "holds": {"pause_all": False, "hold_on_unreconciled": True},
+    "upload": {"max_files": 10, "max_mb": 150},   # reports added by hand in the web UI
     # scanned pages are read with Tesseract (tessdata "" = find the usual install folder)
     "ocr": {"enabled": True, "tessdata": "", "language": "eng", "dpi": 400, "workers": 4,
             "pictures": True, "picture_min_share": 0.1},

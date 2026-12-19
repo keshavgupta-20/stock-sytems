@@ -2,13 +2,13 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { Card, ConfirmButton, Empty, ErrorBox, Growth, Loading } from "../components/ui";
-import { useApp, useData } from "../context";
+import { useApp, useApi } from "../context";
 import { datetime, num } from "../format";
 
 export default function Dashboard() {
   const { run, meta, older, newer } = useApp();
   const navigate = useNavigate();
-  const { data: d, error, loading } = useData(() => api("/api/dashboard"), []);
+  const { data: d, error, loading } = useApi("/api/dashboard");
   const [queue, setQueue] = useState(null);
   const [preview, setPreview] = useState(null);
 

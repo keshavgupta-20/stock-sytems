@@ -22,11 +22,19 @@ from typing import Any, Callable
 
 from stocksectors import db
 from stocksectors.config import get_config
+from stocksectors.errors import UserError
 
 from .logs import log
 
 ASK_TIMEOUT_SECONDS = 15 * 60
+MAX_EVENTS = 5000            # per job; older events are summarised in counters (B8)
+KEEP_FINISHED = 30           # finished jobs kept in memory
+FINISHED_MAX_AGE_S = 24 * 3600
 _ids = itertools.count(1)
+
+
+class JobConflict(RuntimeError):
+    """A job of that kind is already running (the API answers 409)."""
 
 
 @dataclass
@@ -44,15 +52,27 @@ class Job:
     progress: dict = field(default_factory=dict)
     question: dict | None = None
     stop_requested: bool = False
+    first_seq: int = 1                                      # seq of events[0]
+    dropped: dict[str, int] = field(default_factory=dict)   # type -> events dropped (cap)
+    finished_mono: float | None = None
     _answer: str | None = None
+    _seq: int = 0
     _cond: threading.Condition = field(default_factory=threading.Condition)
 
     # ---------------------------------------------------------------- events
     def emit(self, type_: str, **data: Any) -> None:
         with self._cond:
-            ev = {"seq": len(self.events) + 1, "type": type_,
+            self._seq += 1
+            ev = {"seq": self._seq, "type": type_,
                   "ts": datetime.now().isoformat(timespec="seconds"), **data}
             self.events.append(ev)
+            if len(self.events) > MAX_EVENTS:
+                # drop the oldest 10% at once (cheap), counting them per type
+                cut = max(1, MAX_EVENTS // 10)
+                for old in self.events[:cut]:
+                    self.dropped[old["type"]] = self.dropped.get(old["type"], 0) + 1
+                del self.events[:cut]
+                self.first_seq = self.events[0]["seq"]
             _log_event(self, ev)
             if "symbol" in data and "fy" in data and data.get("fy"):
                 key = f"{data['symbol']} {data['fy']}"
@@ -89,10 +109,10 @@ class Job:
 
     def answer(self, choice: str) -> None:
         if choice not in ("retry", "hold", "stop"):
-            raise ValueError("choice must be retry, hold or stop")
+            raise UserError("choice must be retry, hold or stop")
         with self._cond:
             if self.question is None:
-                raise ValueError("this job is not waiting for an answer")
+                raise UserError("this job is not waiting for an answer")
             self._answer = choice
             self._cond.notify_all()
 
@@ -102,18 +122,38 @@ class Job:
             self._cond.notify_all()
         self.emit("log", text="Stop requested: the run ends after the current company.")
 
+    @property
+    def last_seq(self) -> int:
+        return self._seq
+
+    def events_after(self, seq: int) -> list[dict]:
+        """Events with a sequence number above seq (snapshot taken under the lock). Events
+        dropped by the cap are gone: a client asking for them gets what is still kept."""
+        with self._cond:
+            start = max(0, seq - self.first_seq + 1)
+            return self.events[start:]
+
     def public(self, with_events: bool = False) -> dict:
+        # snapshot under the lock: the worker thread adds to items/events meanwhile
+        with self._cond:
+            items = list(self.items.values())
+            events = list(self.events) if with_events else None
+            event_count = self._seq
+            dropped = dict(self.dropped)
+            first_seq = self.first_seq
+            progress = dict(self.progress)
+            question = self.question
         out = {"id": self.id, "kind": self.kind, "title": self.title, "params": self.params,
                "status": self.status, "started_at": self.started_at,
                "finished_at": self.finished_at, "summary": self.summary,
-               "progress": self.progress, "question": self.question,
-               "stop_requested": self.stop_requested, "event_count": len(self.events),
-               "failed_items": [v for v in self.items.values() if v["state"] in
-                                ("failed", "error", "on_hold")],
-               "fixed_items": [v for v in self.items.values() if v["state"] == "fixed"]}
+               "progress": progress, "question": question,
+               "stop_requested": self.stop_requested, "event_count": event_count,
+               "first_seq": first_seq, "dropped_events": dropped,
+               "failed_items": [v for v in items if v["state"] in FAILED_STATES],
+               "fixed_items": [v for v in items if v["state"] == "fixed"]}
         if with_events:
-            out["events"] = list(self.events)
-            out["items"] = list(self.items.values())
+            out["events"] = events
+            out["items"] = items
         return out
 
 
@@ -147,46 +187,65 @@ def _log_event(job: "Job", ev: dict) -> None:
 class JobManager:
     def __init__(self) -> None:
         self.jobs: dict[int, Job] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+
+    def _all(self) -> list[Job]:
+        with self._lock:
+            return list(self.jobs.values())
 
     def mark_fixed(self, symbol: str, fy: str, how: str) -> int:
         """A held stock was fixed (upload, resume, skip...): every job that showed it as
         failed records that, so the UI stops listing it as failed. Returns jobs touched."""
         key = f"{symbol.upper()} {fy}"
         n = 0
-        for job in self.jobs.values():
-            item = job.items.get(key)
+        for job in self._all():
+            with job._cond:
+                item = job.items.get(key)
             if item and item["state"] in FAILED_STATES:
                 job.emit("fixed", symbol=symbol.upper(), fy=fy, how=how)
                 n += 1
         return n
 
     def running(self, kind: str | None = None) -> list[Job]:
-        return [j for j in self.jobs.values() if j.status == "running"
+        return [j for j in self._all() if j.status == "running"
                 and (kind is None or j.kind == kind)]
 
     def get(self, job_id: int) -> Job:
-        job = self.jobs.get(job_id)
+        with self._lock:
+            job = self.jobs.get(job_id)
         if job is None:
             raise KeyError(job_id)
         return job
 
+    def prune(self) -> None:
+        """Forget finished jobs older than a day, and all but the last KEEP_FINISHED."""
+        now = time.monotonic()
+        with self._lock:
+            done = sorted((j for j in self.jobs.values() if j.status != "running"),
+                          key=lambda j: -j.id)
+            for i, j in enumerate(done):
+                old = j.finished_mono is not None and now - j.finished_mono > FINISHED_MAX_AGE_S
+                if i >= KEEP_FINISHED or old:
+                    del self.jobs[j.id]
+
     def list(self) -> list[dict]:
-        return [j.public() for j in sorted(self.jobs.values(), key=lambda j: -j.id)][:30]
+        return [j.public() for j in sorted(self._all(), key=lambda j: -j.id)[:30]]
 
     def start(self, kind: str, title: str, params: dict,
               work: Callable[[Job, Any], str], exclusive: bool = True) -> Job:
         """Run work(job, conn) -> summary in a thread. exclusive: one job of this kind."""
         with self._lock:
             if exclusive and self.running(kind):
-                raise RuntimeError(f"A {kind} job is already running (job "
+                raise JobConflict(f"A {kind} job is already running (job "
                                    f"#{self.running(kind)[0].id}). Wait for it or stop it.")
+            self.prune()
             job = Job(next(_ids), kind, title, params)
             self.jobs[job.id] = job
 
         def run() -> None:
-            conn = db.connect(get_config().db_path, check_same_thread=False)
+            conn = None
             try:
+                conn = db.connect(get_config().db_path, check_same_thread=False)
                 job.emit("started", title=title)
                 job.summary = work(job, conn)
                 job.status = "stopped" if job.stop_requested else "done"
@@ -195,8 +254,10 @@ class JobManager:
                 job.summary = f"{type(e).__name__}: {e}"
                 job.emit("error", text=job.summary, trace=traceback.format_exc()[-2000:])
             finally:
-                conn.close()
+                if conn is not None:
+                    conn.close()
                 job.finished_at = datetime.now().isoformat(timespec="seconds")
+                job.finished_mono = time.monotonic()
                 job.emit("finished", status=job.status, summary=job.summary)
 
         threading.Thread(target=run, name=f"job-{job.id}-{kind}", daemon=True).start()

@@ -5,35 +5,41 @@ import BusinessEditor from "../components/BusinessEditor";
 import HoldCard from "../components/HoldCard";
 import UploadReport from "../components/UploadReport";
 import { Badge, Card, ConfirmButton, Empty, ErrorBox, Growth, Loading, NodePicker, StageBadge, Tabs, VBars } from "../components/ui";
-import { useApp, useData } from "../context";
+import { useApp, useApi } from "../context";
 import { bytes, date, datetime, num, pct } from "../format";
 
 export function CompanyBySymbol() {
   const { symbol } = useParams();
   const { search } = useLocation();  // keep ?tab=...&fy=...
-  const { data, error } = useData(() => api("/api/companies"), []);
+  const { data, error } = useApi("/api/companies");
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
   const c = data.find((x) => x.symbol === symbol.toUpperCase());
   return c ? <Navigate to={`/company/${c.id}${search}`} replace /> : <Empty>{symbol}: not in the companies table.</Empty>;
 }
 
+const TAB_IDS = ["businesses", "json", "report", "history", "notes"];
+
 // Stock page: everything known about one company, both years side by side.
 export default function Company() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const { run, older, newer } = useApp();
-  const tab = params.get("tab") || "businesses";
+  const tab = TAB_IDS.includes(params.get("tab")) ? params.get("tab") : "businesses";
   const from = params.get("from");
-  const { data: d, error, loading } = useData(() => api(`/api/company/${id}`), [id]);
-  const setParam = (k, v) => { const p = new URLSearchParams(params); p.set(k, v); setParams(p, { replace: true }); };
+  // where the stock was opened from (e.g. /stocks?page=2&sort=...), else the tree, else /stocks
+  const location = useLocation();
+  const back = typeof location.state?.back === "string" && location.state.back.startsWith("/") && !location.state.back.startsWith("//") ? location.state.back : null;
+  const { data: d, error, loading } = useApi(`/api/company/${id}`);
+  // keep location.state (the back link) when only the query changes
+  const setParam = (k, v) => { const p = new URLSearchParams(params); p.set(k, v); setParams(p, { replace: true, state: location.state }); };
   // a link with &go=1 (e.g. "Edit businesses JSON" on a hold) scrolls down to the tabs
   const go = params.get("go");
   useEffect(() => {
     if (!go || !d) return;
     const el = document.getElementById("company-tabs");
     if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-    const p = new URLSearchParams(params); p.delete("go"); setParams(p, { replace: true });
+    const p = new URLSearchParams(params); p.delete("go"); setParams(p, { replace: true, state: location.state });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [go, d]);
 
@@ -47,7 +53,8 @@ export default function Company() {
   return (
     <div className="stack">
       <div className="crumbs">
-        {from ? <Link to={`/tree?node=${from}`}>← Back to sector</Link> : <Link to="/stocks">← All stocks</Link>}
+        {back ? <Link to={back}>← Back{back.startsWith("/stocks") ? " to all stocks" : ""}</Link>
+          : from ? <Link to={`/tree?node=${from}`}>← Back to sector</Link> : <Link to="/stocks">← All stocks</Link>}
       </div>
       <div className="row between wrap">
         <div>
@@ -111,7 +118,83 @@ export default function Company() {
       {tab === "report" && <ReportFiles d={d} open={params.get("fy")} />}
       {tab === "history" && <History d={d} />}
       {tab === "notes" && <Notes d={d} id={id} />}
+
+      <DeleteStock symbol={c.symbol} />
     </div>
+  );
+}
+
+// Red section at the bottom: delete every trace of the stock (cannot be undone).
+// Shows the dry run first; the button works only when the symbol is typed exactly.
+function DeleteStock({ symbol }) {
+  const navigate = useNavigate();
+  const { toast, reload } = useApp();
+  const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [err, setErr] = useState(null);
+  const [typed, setTyped] = useState("");
+  const [block, setBlock] = useState(false);
+  const [prune, setPrune] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    if (!open || preview) return;
+    api(`/api/stocks/${symbol}/delete-preview`).then(setPreview).catch((e) => setErr(e.message));
+  }, [open, preview, symbol]);
+
+  const remove = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await api(`/api/stocks/${symbol}/delete`, { method: "POST",
+        body: { confirm: typed, block, prune_empty_nodes: prune } });
+      if (r.ok) {
+        toast("success", r.message);
+        reload();
+        navigate("/");
+      } else {
+        setResult(r);   // the scan found leftovers: stay and list them
+        reload();
+      }
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="card danger-zone" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary><strong>Delete this stock</strong> <span className="small muted">· removes every trace of {symbol}; cannot be undone</span></summary>
+      <div className="stack" style={{ marginTop: 10 }}>
+        {err && <div className="alert error">{err}</div>}
+        {!preview && !err && <Loading />}
+        {preview && <pre className="purge-plan">{preview.text}</pre>}
+        {result && (
+          <div className="alert error">
+            <strong>{result.message}</strong>
+            <ul>{result.left.map((x) => <li key={x}>{x}</li>)}</ul>
+            {result.problems?.length > 0 && <ul>{result.problems.map((x) => <li key={x}>{x}</li>)}</ul>}
+            <Link to="/">Go to the Dashboard</Link>
+          </div>
+        )}
+        {preview && !result && (
+          <>
+            <label className="row"><input type="checkbox" checked={block} onChange={(e) => setBlock(e.target.checked)} />
+              Block it from coming back <span className="small muted">(adds it to exclude_symbols in config.yaml)</span></label>
+            <label className="row"><input type="checkbox" checked={prune} onChange={(e) => setPrune(e.target.checked)} />
+              Retire sectors left empty</label>
+            <div className="row wrap">
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`Type ${symbol} to delete`}
+                aria-label={`Type ${symbol} to delete`} autoComplete="off" spellCheck={false} />
+              <button className="danger" disabled={typed !== symbol || busy} onClick={remove}>
+                {busy ? "Deleting…" : `Delete ${symbol}`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </details>
   );
 }
 

@@ -15,14 +15,16 @@ def test_tables_created(conn):
 
 
 def test_load_equity_list(conn):
-    counts = companies.load_companies(conn, ROOT / "EQUITY_L.csv")
+    csv = ROOT / "EQUITY_L.csv"
+    rows = sum(1 for ln in csv.read_text(encoding="utf-8").splitlines()[1:] if ln.strip())
+    counts = companies.load_companies(conn, csv)
     total = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
-    assert total == 2651 and counts["inserted"] == 2651
+    assert total == rows and counts["inserted"] == rows
     row = db.company_by_symbol(conn, "INDOFARM")
     assert row["isin"] == "INE622H01018" and row["listing_date"] == "2025-01-07"
     again = companies.load_companies(conn, ROOT / "EQUITY_L.csv")
-    assert again["updated"] == 2651
-    assert conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0] == 2651
+    assert again["updated"] == rows
+    assert conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0] == rows
 
 
 def test_node_helpers(conn):

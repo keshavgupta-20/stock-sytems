@@ -11,6 +11,10 @@ Failures stop one company-year and go to the owner as holds:
     python cli.py resume SYMBOL --fy FY26     # after placing a file / fixing the extract
     python cli.py skip SYMBOL --fy FY26
     python cli.py set-sectors SYMBOL --fy FY26 --file my_sectors.json
+
+Delete a stock completely (cannot be undone; a dry run is always shown first):
+    python cli.py delete-stock SYMBOL [--dry-run] [--yes] [--block] [--prune-empty-nodes]
+    python cli.py vacuum                      # compact the database file
 """
 from __future__ import annotations
 
@@ -473,6 +477,134 @@ def cmd_set_sectors(args) -> int:
     return 0 if r.status == "imported" else 1
 
 
+def _api_base() -> str:
+    return os.environ.get("API_URL") or f"http://127.0.0.1:{os.environ.get('API_PORT', '8000')}"
+
+
+def _api_alive(base: str) -> bool:
+    """Is the UI's API running? Then delete-stock goes through it, so the same "a job is
+    working on it" check applies and its open log file is rewritten safely."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{base}/api/health", timeout=1.5) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _api_call(base: str, method: str, path: str, body: dict | None = None) -> dict:
+    import urllib.error
+    import urllib.request
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{base}{path}", data=data, method=method,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read().decode("utf-8")).get("detail")
+        except Exception:  # noqa: BLE001
+            detail = str(e)
+        raise RuntimeError(detail) from None
+
+
+def _read_symbols(args) -> list[str]:
+    out = [args.symbol] if args.symbol else []
+    if args.file:
+        for line in Path(args.file).read_text(encoding="utf-8").splitlines():
+            line = line.split("#")[0].strip()
+            if line:
+                out.append(line.split()[0])
+    seen: list[str] = []
+    for s in out:
+        if s.upper() not in seen:
+            seen.append(s.upper())
+    return seen
+
+
+def cmd_delete_stock(args) -> int:
+    from stocksectors import purge
+    symbols = _read_symbols(args)
+    if not symbols:
+        print("ERROR: give a SYMBOL or --file stocks.txt")
+        return 1
+    base = _api_base()
+    remote = _api_alive(base)
+    if remote:
+        print(f"(the UI's API is running at {base}: deleting through it)")
+    conn = None if remote else _conn()
+    plans: list[str] = []
+    for sym in symbols:
+        try:
+            if remote:
+                text = _api_call(base, "GET", f"/api/stocks/{sym}/delete-preview")["text"]
+            else:
+                text = purge.format_plan(purge.plan(conn, sym))
+        except (purge.PurgeError, RuntimeError) as e:
+            print(f"ERROR: {e}")
+            continue
+        print(text, end="\n\n")
+        plans.append(sym)
+    if not plans or args.dry_run:
+        return 0 if plans or args.dry_run else 1
+    if not args.yes:
+        prompt = (f"Type {plans[0]} to confirm: " if len(plans) == 1
+                  else f"Type DELETE to delete these {len(plans)} stocks: ")
+        want = plans[0] if len(plans) == 1 else "DELETE"
+        try:
+            answer = input(prompt).strip()
+        except EOFError:
+            answer = ""
+        if answer != want:
+            print("Not confirmed; nothing deleted.")
+            return 1
+    failed = 0
+    for sym in plans:
+        try:
+            if remote:
+                r = _api_call(base, "POST", f"/api/stocks/{sym}/delete",
+                              {"confirm": sym, "block": args.block,
+                               "prune_empty_nodes": args.prune_empty_nodes,
+                               "record": not args.no_record})
+            else:
+                r = purge.purge(conn, sym, block_it=args.block,
+                                prune_empty_nodes=args.prune_empty_nodes,
+                                record=not args.no_record)
+        except (purge.PurgeError, RuntimeError) as e:
+            print(f"ERROR {sym}: {e}")
+            failed += 1
+            continue
+        print(r["message"])
+        for x in r.get("retired_nodes") or []:
+            print(f"  sector retired (no companies left): {x}")
+        if r.get("blocked"):
+            print(f"  {sym} added to exclude_symbols in config.yaml: it will not come back")
+        for x in r.get("problems") or []:
+            print(f"  WARNING: {x}")
+        for x in r.get("left") or []:
+            print(f"  still there: {x}")
+        for x in r.get("elsewhere") or []:
+            print(f"  not touched (your call): {x}")
+        failed += 0 if r.get("ok") else 1
+    return 1 if failed else 0
+
+
+def cmd_vacuum(args) -> int:
+    from stocksectors import purge
+    path = get_config().db_path
+    before = Path(path).stat().st_size if Path(path).exists() else 0
+    conn = _conn()
+    err = purge.vacuum(conn)
+    conn.close()
+    if err:
+        print(f"ERROR: {err}")
+        return 1
+    after = Path(path).stat().st_size
+    print(f"Database compacted: {before / 1e6:.1f} MB -> {after / 1e6:.1f} MB")
+    return 0
+
+
 # ------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Stock sector classifier",
@@ -557,6 +689,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("symbol")
     sp.add_argument("--fy", required=True)
     sp.add_argument("--file", required=True, help="JSON with businesses: name and path")
+    sp = add("delete-stock", cmd_delete_stock,
+             "delete every trace of a stock (dry run first; cannot be undone)", common=False)
+    sp.add_argument("symbol", nargs="?")
+    sp.add_argument("--file", help="several symbols, one per line (one confirmation)")
+    sp.add_argument("--dry-run", action="store_true", help="only show what would go")
+    sp.add_argument("--yes", action="store_true", help="no typing to confirm (scripts)")
+    sp.add_argument("--block", action="store_true",
+                    help="add it to exclude_symbols in config.yaml so it never comes back")
+    sp.add_argument("--prune-empty-nodes", action="store_true",
+                    help="retire sector nodes left with no companies")
+    sp.add_argument("--no-record", action="store_true",
+                    help="do not write the one-line record to logs/purge.log")
+    add("vacuum", cmd_vacuum, "compact the database file", common=False)
     sp = add("ui", cmd_ui, "start the web UI (React + Express + FastAPI)", common=False)
     sp.add_argument("--port", type=int, default=3000)
     sp.add_argument("--build", action="store_true", help="rebuild the React app first")

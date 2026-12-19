@@ -7,7 +7,7 @@
 //   pass through unbuffered)
 // - starts the FastAPI backend (python -m uvicorn api.main:app) unless API_URL is set
 //
-// Environment: PORT (3000), API_PORT (8000), API_URL (use a backend you started
+// Environment: PORT (3000), HOST (127.0.0.1: this computer only), API_PORT (8000), API_URL (use a backend you started
 // yourself), PYTHON (python executable), STOCKSECTORS_DB (database file, passed on).
 import express from "express";
 import { createProxyMiddleware } from "http-proxy-middleware";
@@ -18,6 +18,14 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.PORT || 3000);
+// This computer only. The app has no login, so it must not answer on the network.
+const HOST = process.env.HOST || "127.0.0.1";
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+if (!LOOPBACK.has(HOST)) {
+  console.error(`HOST=${HOST} would open the app (and every write action) to the network, ` +
+                "and the app has no login yet. Use HOST=127.0.0.1.");
+  process.exit(1);
+}
 const API_PORT = Number(process.env.API_PORT || 8000);
 const API_URL = process.env.API_URL || `http://127.0.0.1:${API_PORT}`;
 const DIST = path.join(ROOT, "web", "dist");
@@ -70,8 +78,9 @@ if (existsSync(DIST)) {
     "(or use the dev server: cd web && npm run dev, then open http://localhost:5173)"));
 }
 
-const server = app.listen(PORT, () => {
-  console.log(`Stock Sectors UI:  http://localhost:${PORT}`);
+const server = app.listen(PORT, HOST, () => {
+  const addr = server.address();
+  console.log(`Stock Sectors UI:  http://localhost:${PORT}  (listening on ${addr.address}:${addr.port} only)`);
   console.log(`API backend:       ${API_URL}${api ? " (started by this server)" : ""}`);
 });
 server.on("error", (err) => {

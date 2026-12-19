@@ -52,6 +52,9 @@ validate:                      # Module 11: checks on the PDF before extracting
   min_pages_sme: 30
   min_ratio_vs_other_year: 0.5
   min_text_pages_share: 0.7
+upload:                        # reports added by hand in the web UI
+  max_files: 10                #   files per upload (parts of one report)
+  max_mb: 150                  #   per file; larger uploads are refused (413)
 ocr:                           # scanned pages: read with Tesseract OCR before the checks
   enabled: true                #   false = never OCR (scanned reports go on hold as needs_ocr)
   tessdata: ""                 #   "" = TESSDATA_PREFIX or C:/Program Files/Tesseract-OCR/tessdata

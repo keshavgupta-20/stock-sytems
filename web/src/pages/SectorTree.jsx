@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { useApp, useData } from "../context";
+import { idParam } from "../format";
+import { useApp, useApi } from "../context";
 import { growth, money, num, pct } from "../format";
 import { Badge, Card, ConfirmButton, Empty, ErrorBox, Growth, Loading, NodePicker } from "../components/ui";
+
+const EXPANDED_KEY = "tree:expanded";
 
 // Sector tree: click a sector -> its sub-sectors open; click a sub-sector -> its own
 // sub-sectors, or (at the last level) the stocks in it; click a stock -> stock page.
@@ -11,14 +14,20 @@ import { Badge, Card, ConfirmButton, Empty, ErrorBox, Growth, Loading, NodePicke
 export default function SectorTree() {
   const { older, newer } = useApp();
   const [params, setParams] = useSearchParams();
-  const selected = params.get("node") ? Number(params.get("node")) : null;
-  const { data, error, loading } = useData(() => api("/api/tree"), []);
+  const selected = idParam(params.get("node"));
+  const { data, error, loading } = useApi("/api/tree");
+  // the stocks of every leaf, in one request (not one per opened leaf)
+  const { data: leafRows } = useApi("/api/tree/companies");
   const [showEmpty, setShowEmpty] = useState(false);
   // nodes without revenue in either year are hidden unless asked for (they stay on stock pages)
   const nodes = useMemo(() => (data?.nodes || null) && (showEmpty ? data.nodes
     : data.nodes.filter((n) => !n.empty || n.node_id === selected)), [data, showEmpty, selected]);
   const hiddenEmpty = (data?.nodes || []).filter((n) => n.empty && !n.system).length;
-  const [expanded, setExpanded] = useState(new Set());
+  // opened nodes survive leaving the tree and coming back (S7)
+  const [expanded, setExpanded] = useState(() => {
+    try { return new Set(JSON.parse(sessionStorage.getItem(EXPANDED_KEY) || "[]")); } catch { return new Set(); }
+  });
+  useEffect(() => { sessionStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded])); }, [expanded]);
   const [query, setQuery] = useState(params.get("q") || "");
 
   const { byId, kidsMap, roots } = useMemo(() => {
@@ -117,7 +126,7 @@ export default function SectorTree() {
           {shownRoots.length === 0 && <div className="muted pad center">No sector or sub-sector matches “{query}”.</div>}
           {shownRoots.map((n) => (
             <TreeNode key={n.node_id} node={n} kidsMap={kidsMap} isOpen={isOpen} search={search}
-              selected={selected} onToggle={toggle} />
+              selected={selected} onToggle={toggle} leafRows={leafRows} />
           ))}
         </div>
         <div className="small muted legend-note">
@@ -182,7 +191,7 @@ function Mark({ text, q }) {
   return <>{text.slice(0, i)}<mark>{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
 }
 
-function TreeNode({ node, kidsMap, isOpen, search, selected, onToggle }) {
+function TreeNode({ node, kidsMap, isOpen, search, selected, onToggle, leafRows }) {
   const kids = (kidsMap.get(node.node_id) || []).filter((k) => !search || search.visible.has(k.node_id));
   const allKids = kidsMap.get(node.node_id) || [];
   const leaf = allKids.length === 0;
@@ -205,11 +214,11 @@ function TreeNode({ node, kidsMap, isOpen, search, selected, onToggle }) {
         <div className="tchildren">
           {kids.map((k) => (
             <TreeNode key={k.node_id} node={k} kidsMap={kidsMap} isOpen={isOpen} search={search}
-              selected={selected} onToggle={onToggle} />
+              selected={selected} onToggle={onToggle} leafRows={leafRows} />
           ))}
         </div>
       )}
-      {leaf && !search && isOpen(node.node_id) && node.companies > 0 && <div className="tchildren"><LeafStocks node={node} /></div>}
+      {leaf && !search && isOpen(node.node_id) && node.companies > 0 && <div className="tchildren"><LeafStocks node={node} leafRows={leafRows} /></div>}
     </div>
   );
 }
@@ -217,12 +226,23 @@ function TreeNode({ node, kidsMap, isOpen, search, selected, onToggle }) {
 const GrowthPill = ({ v }) => (v == null ? <span className="muted small">—</span>
   : <span className={`gpill ${v > 0 ? "up" : v < 0 ? "down" : ""}`}>{growth(v)}</span>);
 
-// Stocks under a last-level node, loaded when it is opened.
-function LeafStocks({ node }) {
-  const { data, loading, error } = useData(() => api(`/api/tree/nodes/${node.node_id}/companies`), [node.node_id]);
+// Stocks under a last-level node, from the batch the tree loaded once. A node that is a
+// leaf only because its sub-sectors are hidden (empty) is not in the batch: load it alone.
+function LeafStocks({ node, leafRows }) {
+  if (!leafRows) return <div className="muted small pad-x">loading stocks…</div>;
+  const rows = leafRows[String(node.node_id)];
+  return rows ? <StockRows node={node} rows={rows} /> : <LeafStocksFetch node={node} />;
+}
+
+function LeafStocksFetch({ node }) {
+  const { data, loading, error } = useApi(`/api/tree/nodes/${node.node_id}/companies`);
   if (loading && !data) return <div className="muted small pad-x">loading stocks…</div>;
   if (error) return <div className="neg small pad-x">{error}</div>;
-  return (data || []).map((c) => (
+  return <StockRows node={node} rows={data || []} />;
+}
+
+function StockRows({ node, rows }) {
+  return rows.map((c) => (
     <Link key={c.company_id} to={`/company/${c.company_id}?from=${node.node_id}`} className="tree-row stock" title={`${c.name} — ${c.role}`}>
       <span className="stock-dot" />
       <span className="tree-name"><strong>{c.symbol}</strong> <span className="muted small">{c.name}</span></span>
@@ -261,9 +281,8 @@ function NodeDetail({ node, byId, kidsMap, onSelect }) {
   const [minShare, setMinShare] = useState(0);
   const [sort, setSort] = useState("revenue_new");
   const [filter, setFilter] = useState("");
-  const { data: detail } = useData(() => api(`/api/tree/nodes/${node.node_id}`), [node.node_id]);
-  const { data: comps, loading } = useData(
-    () => api(`/api/tree/nodes/${node.node_id}/companies?min_share=${minShare}`), [node.node_id, minShare]);
+  const { data: detail } = useApi(`/api/tree/nodes/${node.node_id}`);
+  const { data: comps, loading } = useApi(`/api/tree/nodes/${node.node_id}/companies?min_share=${minShare}`);
   const kids = kidsMap.get(node.node_id) || [];
 
   const crumbs = [];

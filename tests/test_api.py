@@ -23,7 +23,7 @@ def client(tmp_path, monkeypatch):
     from api.jobs import jobs
     from api.main import app
     jobs.jobs.clear()
-    yield TestClient(app)
+    yield TestClient(app, headers={"X-Requested-With": "stocksectors"})
     for j in list(jobs.jobs.values()):
         j.request_stop()
     jobs.jobs.clear()

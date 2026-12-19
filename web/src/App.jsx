@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { Link, NavLink, Route, Routes, useNavigate } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api } from "./api";
-import { useApp, useData } from "./context";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { useApp, useApi } from "./context";
 import { datetime } from "./format";
 import Approvals, { HoldsPage } from "./pages/Approvals";
 import Company, { CompanyBySymbol } from "./pages/Company";
@@ -13,7 +14,8 @@ import Stocks from "./pages/Stocks";
 import Watchlist from "./pages/Watchlist";
 
 function Search() {
-  const { data } = useData(() => api("/api/companies"), []);
+  // loaded once: actions do not reload it (S4)
+  const { data } = useApi("/api/companies", { global: false });
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(false);
   const navigate = useNavigate();
@@ -83,12 +85,16 @@ function Sidebar() {
 }
 
 export default function App() {
-  const { meta } = useApp();
+  const { meta, staleMessage } = useApp();
+  const location = useLocation();
   return (
     <div className="layout">
       <Sidebar />
       <main className="main">
-        {!meta ? <div className="muted pad">Connecting to the API…</div> : (
+        {!meta ? <div className="muted pad">Connecting to the API…</div>
+          : meta.error ? <div className="empty">API not reachable, retrying… <div className="small muted">{meta.error}</div></div> : (
+          <ErrorBoundary resetKey={location.pathname}>
+          {staleMessage && <div className="stale-banner small">Couldn't refresh: {staleMessage}. Showing the last data loaded.</div>}
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/tree" element={<SectorTree />} />
@@ -102,6 +108,7 @@ export default function App() {
             <Route path="/watchlist" element={<Watchlist />} />
             <Route path="*" element={<div className="empty">Page not found. <Link to="/">Dashboard</Link></div>} />
           </Routes>
+          </ErrorBoundary>
         )}
       </main>
     </div>

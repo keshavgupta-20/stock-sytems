@@ -3,11 +3,11 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, fileUrl } from "../api";
 import HoldCard from "../components/HoldCard";
 import { Badge, Card, ConfirmButton, ErrorBox, Loading, NodePicker, Tabs } from "../components/ui";
-import { useApp, useData } from "../context";
+import { useApp, useApi } from "../context";
 
 export default function Approvals() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") || "proposals";
+  const tab = params.get("tab") === "holds" ? "holds" : "proposals";
   const { meta } = useApp();
   return (
     <div className="stack">
@@ -30,7 +30,7 @@ function Proposals({ company: initialCompany }) {
   const q = new URLSearchParams();
   if (company) q.set("company_id", company);
   if (level) q.set("level", level);
-  const { data, error, loading } = useData(() => api(`/api/proposals?${q}`), [company, level]);
+  const { data, error, loading } = useApi(`/api/proposals?${q}`);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (data.total === 0) return <div className="alert ok">✔ No pending proposals</div>;
@@ -85,7 +85,8 @@ function ProposalCard({ p, checked, onCheck }) {
         {p.ready ? <Badge color="green">ready ✔</Badge> : <Badge color="orange">waiting for parent #{p.parent_proposal_id}</Badge>}
       </div>
       <div className="small">Under: {p.parent_path}</div>
-      <div>"{p.description || ""}"{p.symbol && <span className="muted"> · from <Link to={`/company/by-symbol/${p.symbol}`}>{p.symbol}</Link> {p.fy}</span>}
+      <div>"{p.description || ""}"{p.symbol ? <span className="muted"> · from <Link to={`/company/by-symbol/${p.symbol}`}>{p.symbol}</Link> {p.fy}</span>
+        : <span className="muted"> · from several companies</span>}
         {p.page != null && <> · {p.report_path ? <a href={fileUrl(p.symbol, p.report_path.split("/").pop(), p.page)} target="_blank" rel="noreferrer">page {p.page}</a>
           : p.nse_url ? <a href={`${p.nse_url}#page=${p.page}`} target="_blank" rel="noreferrer">page {p.page} (NSE)</a> : `page ${p.page}`}</>}
       </div>
@@ -118,7 +119,7 @@ export function HoldsPage() {
 }
 
 function Holds() {
-  const { data, error, loading } = useData(() => api("/api/holds"), []);
+  const { data, error, loading } = useApi("/api/holds");
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data.length) return <div className="alert ok">✔ Nothing on hold</div>;

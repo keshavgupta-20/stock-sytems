@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { idParam } from "../format";
 import JobLive from "../components/JobLive";
 import { Badge, Card } from "../components/ui";
-import { useApp, useData } from "../context";
+import { useApp, useApi } from "../context";
 import { datetime } from "../format";
 
 // Downloads & jobs: start a fetch and watch every stock live. A failure shows here the
@@ -11,8 +12,8 @@ import { datetime } from "../format";
 export default function Jobs() {
   const { run } = useApp();
   const [params, setParams] = useSearchParams();
-  const current = params.get("job") ? Number(params.get("job")) : null;
-  const { data: list, reload } = useData(() => api("/api/jobs"), []);
+  const current = idParam(params.get("job"));
+  const { data: list, reload } = useApi("/api/jobs");
   const [form, setForm] = useState({ symbols: "", series: "", limit: "", recheck: false });
 
   useEffect(() => { const t = setInterval(reload, 3000); return () => clearInterval(t); }, [reload]);

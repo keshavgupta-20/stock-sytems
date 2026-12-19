@@ -189,21 +189,72 @@ def _migrate(conn: sqlite3.Connection) -> None:
                  (SCHEMA_VERSION, SCHEMA_VERSION))
 
 
-def connect(path: Path | str, check_same_thread: bool = True) -> sqlite3.Connection:
-    """Open the database, set row_factory, enable foreign keys, create tables if missing."""
-    path = Path(path)
-    if str(path) != ":memory:":
-        path.parent.mkdir(parents=True, exist_ok=True)
-    # timeout: wait up to 30 s for another process (e.g. a fetch in a second terminal)
-    conn = sqlite3.connect(str(path), check_same_thread=check_same_thread, timeout=30)
+_initialised: set[str] = set()   # database files whose schema this process has checked
+BUSY_TIMEOUT_MS = 10_000
+
+
+def _open(path: Path, check_same_thread: bool, readonly: bool) -> sqlite3.Connection:
+    if readonly:
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True,
+                               check_same_thread=check_same_thread,
+                               timeout=BUSY_TIMEOUT_MS / 1000)
+    else:
+        conn = sqlite3.connect(str(path), check_same_thread=check_same_thread,
+                               timeout=BUSY_TIMEOUT_MS / 1000)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    if not readonly:
+        conn.execute("PRAGMA synchronous = NORMAL")
+    return conn
+
+
+def init(path: Path | str) -> None:
+    """Create tables if missing, run migrations, set WAL mode (stored in the file).
+
+    Run once per process (API startup, each CLI command); :func:`connect` does it on the
+    first connection to a file in this process, so scripts and tests need no extra call.
+    """
+    path = Path(path)
+    memory = str(path) == ":memory:"
+    if not memory:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conn = _open(path, True, False)
+    try:
+        _init_conn(conn, memory)
+    finally:
+        conn.close()
+    if not memory:
+        _initialised.add(str(path.resolve()))
+
+
+def _init_conn(conn: sqlite3.Connection, memory: bool) -> None:
+    if not memory:
+        # WAL: readers never wait for a writer, and a writer never waits for readers
+        conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     if conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
         conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
     _migrate(conn)
     conn.commit()
-    return conn
+
+
+def connect(path: Path | str, check_same_thread: bool = True,
+            readonly: bool = False) -> sqlite3.Connection:
+    """Open the database: row_factory, foreign keys, busy timeout. No schema work and no
+    writes, except that the first connection to a file in this process runs :func:`init`.
+
+    readonly=True opens the file with mode=ro (for GET requests): it never takes the
+    write lock, so it is never blocked by a running job.
+    """
+    path = Path(path)
+    if str(path) == ":memory:":
+        conn = _open(path, check_same_thread, False)
+        _init_conn(conn, True)
+        return conn
+    if str(path.resolve()) not in _initialised or not path.exists():
+        init(path)
+    return _open(path, check_same_thread, readonly)
 
 
 def ensure_unclassified(conn: sqlite3.Connection) -> int:

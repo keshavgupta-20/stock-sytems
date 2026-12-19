@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import db, filecheck, holds, pipeline
+from . import db, filecheck, holds, locks, pipeline
 from .config import PROJECT_ROOT, get_config
 
 
@@ -328,16 +328,58 @@ class FetchResult:
         self.counts[key] = self.counts.get(key, 0) + 1
 
 
+class Manifest(dict):
+    """data/manifest.csv rows of one run, remembering which keys this run changed, so a
+    save merges them into the file as it is now instead of overwriting rows another run
+    (the CLI in a second window, a delete-stock) wrote meanwhile (B9)."""
+
+    def __init__(self, rows: dict) -> None:
+        super().__init__(rows)
+        self.changed: set = set()
+
+    def __setitem__(self, key, value) -> None:
+        self.changed.add(key)
+        super().__setitem__(key, value)
+
+    def pop(self, key, *default):
+        self.changed.add(key)
+        return super().pop(key, *default)
+
+
+def update_manifest(path: Path, changes: dict) -> dict:
+    """Under a file lock: reload path, apply changes ({key: row, or None = drop}), save.
+    Returns the rows now in the file."""
+    far = _fetcher()
+    with locks.file_lock(path):
+        rows = far.load_manifest(path)
+        for key, row in changes.items():
+            if row is None:
+                rows.pop(key, None)
+            else:
+                rows[key] = row
+        far.save_manifest(path, rows)
+    return rows
+
+
+def save_manifest(path: Path, manifest: "Manifest") -> None:
+    """Write this run's changes into data/manifest.csv (merged, see Manifest)."""
+    changes = {k: manifest.get(k) for k in manifest.changed}
+    fresh = update_manifest(path, changes)
+    manifest.changed.clear()
+    for k, row in fresh.items():          # pick up rows other runs added meanwhile
+        if k not in manifest:
+            dict.__setitem__(manifest, k, row)
+
+
 def forget_manifest(symbol: str, fy: str) -> bool:
     """Drop one year from data/manifest.csv so the next fetch tries it again (NSE, then
     Screener). Used by "Retry download": without it an old `not_filed` or `downloaded`
     row makes the fetch skip the year. Returns True when a row was removed."""
-    far = _fetcher()
     path = get_config().paths.data / "manifest.csv"
-    rows = far.load_manifest(path)
-    if rows.pop((symbol.upper(), fy), None) is None:
+    key = (symbol.upper(), fy)
+    if key not in _fetcher().load_manifest(path):
         return False
-    far.save_manifest(path, rows)
+    update_manifest(path, {key: None})
     return True
 
 
@@ -415,7 +457,7 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
     out_dir = cfg.paths.data
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "manifest.csv"
-    manifest = far.load_manifest(manifest_path)
+    manifest = Manifest(far.load_manifest(manifest_path))
     companies = far.read_equity_list(cfg.paths.equity_list, series)
     if symbols:
         companies = [c for c in companies if c["SYMBOL"] in symbols]
@@ -431,7 +473,7 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
     if use_screener:   # years NSE didn't have, from runs before Screener: try them again
         again = _reopen_for_screener(conn, manifest, companies, years)
         if again:
-            far.save_manifest(manifest_path, manifest)
+            save_manifest(manifest_path, manifest)
             log(f"{len(again)} years NSE did not have are tried on Screener: "
                 f"{', '.join(again[:10])}{' ...' if len(again) > 10 else ''}")
     else:
@@ -540,7 +582,7 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
             for fy in todo:
                 rows[fy].update(status="error", error=str(e)[:200])
                 manifest[(sym, fy)] = rows[fy]
-            far.save_manifest(manifest_path, manifest)
+            save_manifest(manifest_path, manifest)
             result.stopped = True
             emit({"type": "stopped", "symbol": sym})
             log(f"Run stopped by you at {sym}; it is tried again by the next fetch.")
@@ -549,7 +591,7 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
             for fy in todo:
                 nse_failed(c, fy, rows[fy], f"NSE report list failed: {e}", False, None)
                 manifest[(sym, fy)] = rows[fy]
-            far.save_manifest(manifest_path, manifest)
+            save_manifest(manifest_path, manifest)
             if failures and holds.pause_all():
                 result.stopped = True
                 log("Stopping at the first failure (holds.pause_all is true).")
@@ -595,7 +637,7 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
             except Exception as e:
                 nse_failed(c, fy, row, f"download failed: {e}", False, url)
             manifest[(sym, fy)] = row
-        far.save_manifest(manifest_path, manifest)
+        save_manifest(manifest_path, manifest)
         if result.stopped:
             emit({"type": "stopped", "symbol": sym})
             log(f"Run stopped by you at {sym}; it is tried again by the next fetch.")

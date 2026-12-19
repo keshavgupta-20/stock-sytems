@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import db
 from .config import get_config
+from .errors import UserError
 
 STAGES = ["pending", "downloaded", "not_filed", "extracted", "needs_ocr", "queued_ai",
           "ai_done", "imported", "import_failed", "on_hold", "skipped"]
@@ -136,7 +137,7 @@ def requeue(conn: sqlite3.Connection, company_id: int, fy: str) -> str:
     company = conn.execute("SELECT symbol FROM companies WHERE id = ?", (company_id,)).fetchone()
     pages = cfg.paths.data / company["symbol"] / f"pages_{fy}.txt"
     if not pages.exists():
-        raise ValueError(f"{company['symbol']} {fy}: no pages file. "
+        raise UserError(f"{company['symbol']} {fy}: no pages file. "
                          f"Run: python cli.py extract --symbols {company['symbol']}")
     line = f"{company['symbol']} {fy}"
     lines = read_queue()

@@ -91,6 +91,12 @@ def businesses(conn: sqlite3.Connection, fy: str) -> pd.DataFrame:
     return df.drop(columns=[c for c in LEVEL_COLS[3:] if not df[c].astype(bool).any()])
 
 
+def _text(v) -> str:
+    """Cell value as text: '' for None and NaN (a missing pandas value is NaN, which is
+    truthy, so `v or ""` would give 'nan')."""
+    return "" if v is None or (not isinstance(v, str) and pd.isna(v)) else str(v)
+
+
 def companies(biz: pd.DataFrame) -> pd.DataFrame:
     """One row per company: main business (the Primary one), coverage, flags and all
     sectors it is in. Companies with flags come first."""
@@ -105,10 +111,10 @@ def companies(biz: pd.DataFrame) -> pd.DataFrame:
         top = prim.sort_values(["Main business", share], ascending=[False, False],
                                na_position="last").iloc[0]
         sector_share = g.groupby("Sector")[share].sum(min_count=1).sort_values(ascending=False)
-        flags = [f for f in str(top["_company_flags"] or "").split(",") if f]
+        flags = [f for f in _text(top["_company_flags"]).split(",") if f]
         biz_flags: dict[str, int] = {}
         for fl in g["Flags"]:
-            for f in filter(None, (x.strip() for x in str(fl or "").split(";"))):
+            for f in filter(None, (x.strip() for x in _text(fl).split(";"))):
                 biz_flags[f] = biz_flags.get(f, 0) + 1
         not_comp = int((g["Growth flag"] == "not_comparable").sum())
         if not_comp:

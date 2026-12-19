@@ -1,6 +1,7 @@
 // Small fetch wrapper: JSON in/out, the server's "detail" as the error message.
-export async function api(path, { method = "GET", body, form } = {}) {
-  const opts = { method, headers: {} };
+export async function api(path, { method = "GET", body, form, signal } = {}) {
+  // the API refuses writes without this header (CSRF guard, see api/main.py)
+  const opts = { method, headers: { "X-Requested-With": "stocksectors" }, signal };
   if (form) opts.body = form;
   else if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";

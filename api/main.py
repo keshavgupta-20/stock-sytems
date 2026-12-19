@@ -12,13 +12,17 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import sys
+import filecmp
 import tempfile
+import uuid
 
 import pymupdf
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 for p in (str(ROOT / "src"), str(ROOT)):
@@ -32,13 +36,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel  # noqa: E402
 
 from stocksectors import (cleanup, companies, db, download, extract, holds, importer,  # noqa: E402
-                          manual, pipeline, proposals, taxonomy, ui_data, validate)
+                          locks, manual, pipeline, proposals, purge, taxonomy, ui_data, validate)
 from stocksectors.config import get_config  # noqa: E402
+from stocksectors.errors import UserError  # noqa: E402
 from stocksectors.holds import HoldError  # noqa: E402
 from stocksectors.proposals import ProposalError  # noqa: E402
 from stocksectors.taxonomy import TreeError  # noqa: E402
 
-from .jobs import Job, jobs  # noqa: E402
+from .jobs import Job, JobConflict, jobs  # noqa: E402
 from .logs import log  # noqa: E402
 
 app = FastAPI(title="Stock Sectors API", version="1.0")
@@ -47,6 +52,7 @@ app = FastAPI(title="Stock Sectors API", version="1.0")
 @app.on_event("startup")
 def _hello() -> None:
     cfg = get_config()
+    db.init(cfg.db_path)   # schema, migrations, WAL: once, not per request (B1)
     log.info("API ready · database %s · data folder %s · logs also in logs/api.log",
              cfg.rel(cfg.db_path), cfg.rel(cfg.paths.data))
     try:   # downloads cut off by the last shutdown or crash: show them as holds
@@ -62,6 +68,8 @@ def _hello() -> None:
         log.exception("startup: check for unfinished downloads failed")
     try:   # holds made before OCR existed (or without Tesseract): check them again with OCR
         start_ocr_recheck()
+    except JobConflict as e:
+        log.warning("startup: OCR re-check of held reports not started: %s", e)
     except Exception:
         log.exception("startup: OCR re-check of held reports could not start")
 
@@ -90,7 +98,7 @@ def start_ocr_recheck():
     log.info("startup: re-checking held scanned reports with OCR (job #%d)", job.id)
     return job
 USER_ERRORS = (ProposalError, TreeError, HoldError, manual.ManualReportError,
-               extract.ExtractError, ValueError)
+               extract.ExtractError, UserError)
 
 
 async def _user_error(request: Request, exc: Exception):
@@ -107,12 +115,70 @@ async def _conflict(request: Request, exc: Exception):
 
 for _cls in USER_ERRORS:
     app.add_exception_handler(_cls, _user_error)
-app.add_exception_handler(RuntimeError, _conflict)
+app.add_exception_handler(JobConflict, _conflict)
+
+
+async def _server_error(request: Request, exc: Exception):
+    """Anything else is a bug: log the traceback with an id, show the id to the user."""
+    err_id = uuid.uuid4().hex[:6]
+    log.error("error %s on %s %s", err_id, request.method, request.url.path,
+              exc_info=(type(exc), exc, exc.__traceback__))
+    return JSONResponse({"detail": f"Something went wrong (error id {err_id}). "
+                                   f"Details are in logs/api.log.", "error_id": err_id},
+                        status_code=500)
+
+
+app.add_exception_handler(Exception, _server_error)
+
+
+# ------------------------------------------------------------------ CSRF guard (B3)
+CSRF_HEADER = "x-requested-with"
+CSRF_VALUE = "stocksectors"
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _allowed_origin(origin: str) -> bool:
+    """A page served from this machine (any port: the Express server, or Vite in dev),
+    or one listed in STOCKSECTORS_ORIGINS (comma separated)."""
+    extra = {o.strip().rstrip("/") for o in os.environ.get("STOCKSECTORS_ORIGINS", "").split(",")
+             if o.strip()}
+    if origin.rstrip("/") in extra:
+        return True
+    u = urlsplit(origin)
+    return u.scheme in ("http", "https") and (u.hostname or "") in _LOCAL_HOSTS
+
+
+@app.middleware("http")
+async def _csrf_guard(request: Request, call_next):
+    """Every request that changes something must carry X-Requested-With: stocksectors.
+    A browser sends a custom header cross-site only after a CORS preflight, which this API
+    never allows, so another web site cannot post here (e.g. a file upload form). Requests
+    whose Origin is another site are refused too."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api"):
+        origin = request.headers.get("origin")
+        if request.headers.get(CSRF_HEADER, "").lower() != CSRF_VALUE or \
+                (origin and not _allowed_origin(origin)):
+            log.warning("%s %s refused: missing CSRF header or foreign origin (%s)",
+                        request.method, request.url.path, origin or "no origin")
+            return JSONResponse({"detail": "Refused: this request did not come from the "
+                                           "Stock Sectors app."}, status_code=403)
+    return await call_next(request)
 
 
 # ------------------------------------------------------------------ helpers
 def get_conn() -> Iterator:
+    """Read-write connection: for routes that change data (POST, PUT, DELETE)."""
     conn = db.connect(get_config().db_path, check_same_thread=False)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_read_conn() -> Iterator:
+    """Read-only connection for GET routes: never takes the write lock, so a running
+    job (fetch, extract, import) cannot block it (B1)."""
+    conn = db.connect(get_config().db_path, check_same_thread=False, readonly=True)
     try:
         yield conn
     finally:
@@ -172,8 +238,24 @@ def _company_dir(symbol: str) -> Path:
 
 
 # ------------------------------------------------------------------ meta / sidebar
+_queue_cache: dict = {}
+
+
+def _queue_lines() -> int:
+    """Lines in queue.txt, re-read only when the file changes (B7: meta is polled)."""
+    path = get_config().paths.queue
+    try:
+        st = path.stat()
+        stamp = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return 0
+    if _queue_cache.get("stamp") != stamp:
+        _queue_cache.update(stamp=stamp, n=len(pipeline.read_queue(path)))
+    return _queue_cache["n"]
+
+
 @app.get("/api/meta")
-def meta(conn=Depends(get_conn)):
+def meta(conn=Depends(get_read_conn)):
     cfg = get_config()
     foot = ui_data.footer(conn)
     return clean({"years": list(cfg.years), "db_path": cfg.rel(cfg.db_path),
@@ -182,25 +264,25 @@ def meta(conn=Depends(get_conn)):
                       "SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0],
                   "open_holds": ui_data.open_holds_count(conn),
                   "stages": pipeline.STAGES, "vscode_instruction": pipeline.VSCODE_INSTRUCTION,
-                  "queue_lines": len(pipeline.read_queue()),
+                  "queue_lines": _queue_lines(),
                   "share_move_points": cfg.alerts.share_move_points,
                   "running_jobs": [j.public() for j in jobs.running()]})
 
 
 @app.get("/api/stocks")
-def stocks(conn=Depends(get_conn)):
+def stocks(conn=Depends(get_read_conn)):
     """Every company in one list, whatever its sector (All stocks page)."""
     return clean(ui_data.all_stocks(conn))
 
 
 @app.get("/api/companies")
-def company_list(conn=Depends(get_conn)):
+def company_list(conn=Depends(get_read_conn)):
     return clean(ui_data.company_options(conn))
 
 
 # ------------------------------------------------------------------ dashboard
 @app.get("/api/dashboard")
-def dashboard(conn=Depends(get_conn)):
+def dashboard(conn=Depends(get_read_conn)):
     """Both years on one page: stage counts per year and sector growth."""
     years = list(get_config().years)
     counts = {y: dict(zip(*[ui_data.stage_counts(conn, y)[c] for c in ("stage", "count")]))
@@ -216,7 +298,7 @@ def dashboard(conn=Depends(get_conn)):
 
 
 @app.get("/api/report.xlsx")
-def report_xlsx(fy: str | None = None, conn=Depends(get_conn)):
+def report_xlsx(fy: str | None = None, conn=Depends(get_read_conn)):
     fy = _fy(fy)
     return Response(ui_data.classification_report(conn, fy),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -225,7 +307,7 @@ def report_xlsx(fy: str | None = None, conn=Depends(get_conn)):
 
 # ------------------------------------------------------------------ sector tree
 @app.get("/api/tree")
-def tree(conn=Depends(get_conn)):
+def tree(conn=Depends(get_read_conn)):
     """Every approved node with companies, revenue of both years and growth
     (the client builds the tree)."""
     t = ui_data.tree_combined(conn)
@@ -237,8 +319,14 @@ def tree(conn=Depends(get_conn)):
     return clean(t)
 
 
+@app.get("/api/tree/companies")
+def tree_companies(min_share: float = 0.0, conn=Depends(get_read_conn)):
+    """The stocks of every leaf node in one call: {node_id: [company rows]} (B5)."""
+    return clean({str(k): v for k, v in ui_data.leaf_companies_combined(conn, min_share).items()})
+
+
 @app.get("/api/tree/nodes/{node_id}")
-def node(node_id: int, conn=Depends(get_conn)):
+def node(node_id: int, conn=Depends(get_read_conn)):
     d = ui_data.node_detail(conn, node_id, sorted(get_config().years)[-1])
     if not d:
         raise HTTPException(404, f"node #{node_id} not found")
@@ -246,13 +334,13 @@ def node(node_id: int, conn=Depends(get_conn)):
 
 
 @app.get("/api/tree/nodes/{node_id}/companies")
-def node_companies(node_id: int, min_share: float = 0.0, conn=Depends(get_conn)):
+def node_companies(node_id: int, min_share: float = 0.0, conn=Depends(get_read_conn)):
     """Companies with a business in this node or anywhere below it, both years."""
     return clean(ui_data.node_companies_combined(conn, node_id, min_share))
 
 
 @app.get("/api/nodes/options")
-def node_options(level: int | None = None, conn=Depends(get_conn)):
+def node_options(level: int | None = None, conn=Depends(get_read_conn)):
     return clean(ui_data.node_options(conn, level))
 
 
@@ -305,7 +393,7 @@ def _files(symbol: str) -> list[dict]:
 
 
 @app.get("/api/company/{company_id}")
-def company(company_id: int, conn=Depends(get_conn)):
+def company(company_id: int, conn=Depends(get_read_conn)):
     """Everything known about one stock, both years."""
     row = _company(conn, company_id)
     sym = row["symbol"]
@@ -399,7 +487,7 @@ def _biz_path(symbol: str, fy: str) -> Path:
 
 
 @app.get("/api/businesses/{symbol}/{fy}")
-def get_businesses(symbol: str, fy: str, conn=Depends(get_conn)):
+def get_businesses(symbol: str, fy: str, conn=Depends(get_read_conn)):
     row = _symbol_row(conn, symbol)
     path = _biz_path(row["symbol"], fy)
     stage = db.get_stage(conn, row["id"], fy)
@@ -504,7 +592,7 @@ def restore_backup(symbol: str, fy: str, conn=Depends(get_conn)):
 # ------------------------------------------------------------------ approvals
 @app.get("/api/proposals")
 def proposal_list(company_id: int | None = None, level: int | None = None,
-                  conn=Depends(get_conn)):
+                  conn=Depends(get_read_conn)):
     return clean({"proposals": ui_data.pending_proposals(conn, company_id, level),
                   "companies": ui_data.proposal_companies(conn),
                   "total": int(conn.execute("SELECT COUNT(*) FROM proposals WHERE "
@@ -566,7 +654,7 @@ def proposal_bulk(body: BulkBody, conn=Depends(get_conn)):
 
 # ------------------------------------------------------------------ holds
 @app.get("/api/holds")
-def hold_list(status: str | None = None, conn=Depends(get_conn)):
+def hold_list(status: str | None = None, conn=Depends(get_read_conn)):
     if not jobs.running("fetch"):   # a fetch stopped or crashed earlier: hold its leftovers
         stuck = holds.hold_stuck(conn, min_age_minutes=10)
         if stuck:
@@ -597,7 +685,8 @@ class HoldAction(BaseModel):
 @app.post("/api/holds/resume")
 def hold_resume(body: HoldAction, conn=Depends(get_conn)):
     log.info("hold: resume %s %s%s ...", body.symbol, body.fy, " (force)" if body.force else "")
-    r = holds.resume(conn, body.symbol, body.fy, force=body.force, note=body.note or None)
+    with locks.symbol_lock(body.symbol):
+        r = holds.resume(conn, body.symbol, body.fy, force=body.force, note=body.note or None)
     log.log(30 if r.stage == "on_hold" else 20, "hold: %s %s -> %s: %s", r.symbol, r.fy, r.stage, r.message)
     if r.stage != "on_hold":
         jobs.mark_fixed(r.symbol, r.fy, f"resumed -> {r.stage}")
@@ -622,7 +711,8 @@ class SectorsBody(BaseModel):
 
 @app.post("/api/holds/set-sectors")
 def hold_set_sectors(body: SectorsBody, conn=Depends(get_conn)):
-    r = holds.set_sectors(conn, body.symbol, body.fy, body.data)
+    with locks.symbol_lock(body.symbol):
+        r = holds.set_sectors(conn, body.symbol, body.fy, body.data)
     log.info("hold: own sectors for %s %s: %s", body.symbol, body.fy, r.summary())
     if r.status == "imported":
         jobs.mark_fixed(body.symbol, body.fy, "your own sectors imported")
@@ -632,7 +722,7 @@ def hold_set_sectors(body: SectorsBody, conn=Depends(get_conn)):
 # ------------------------------------------------------------------ pipeline
 @app.get("/api/pipeline")
 def pipeline_list(fy: str | None = None, stages: str = "", search: str = "", page: int = 1,
-                  page_size: int = 50, conn=Depends(get_conn)):
+                  page_size: int = 50, conn=Depends(get_read_conn)):
     fy = _fy(fy) if fy else None          # no fy = both years
     st = tuple(s for s in stages.split(",") if s)
     rows, total = ui_data.pipeline_rows(conn, st, fy, search, page, page_size)
@@ -641,7 +731,7 @@ def pipeline_list(fy: str | None = None, stages: str = "", search: str = "", pag
 
 
 @app.get("/api/needs-input")
-def needs_input(fy: str | None = None, conn=Depends(get_conn)):
+def needs_input(fy: str | None = None, conn=Depends(get_read_conn)):
     return clean(manual.needs_input(conn, _fy(fy) if fy else None))
 
 
@@ -649,14 +739,14 @@ YEAR_PATTERNS = (r"{s}\s*[-\u2013/]\s*(?:20)?{e2}\b", r"31(?:st)?\s+march,?\s+{e
                  r"march\s+31,?\s+{e}", r"year\s+ended\s+.{{0,20}}{e}")
 
 
-def detect_fy(data: bytes) -> str | None:
+def detect_fy(data: bytes | Path) -> str | None:
     """The configured year a report covers, from the text of its first pages
     ('2025-26', '31 March 2026' ... -> FY26); None when unclear."""
     import re
 
     import pymupdf
     try:
-        with pymupdf.open(stream=data, filetype="pdf") as doc:
+        with manual._open_pdf(data) as doc:
             text = " ".join(doc[i].get_text("text") for i in range(min(15, doc.page_count)))
     except Exception:
         return None
@@ -684,19 +774,25 @@ class WrongFile(Exception):
     """The uploaded PDF looks like another company's report."""
 
 
-def _wrong_company(conn, sym: str, name: str, data: bytes) -> str | None:
+def _wrong_company(conn, sym: str, name: str, data: bytes | Path) -> str | None:
     """Catch the easy mix-up of picking another company's PDF from Downloads: the file is
     byte-for-byte another stock's report, or the company is not named on its first pages."""
     data_dir = get_config().paths.data
+    size = data.stat().st_size if isinstance(data, Path) else len(data)
+
+    def same(f: Path) -> bool:
+        if isinstance(data, Path):
+            return filecmp.cmp(f, data, shallow=False)
+        return f.read_bytes() == data
     for f in data_dir.glob("*/annual_report_FY*.pdf"):
-        if f.parent.name != sym and f.stat().st_size == len(data) and f.read_bytes() == data:
+        if f.parent.name != sym and f.stat().st_size == size and same(f):
             other = conn.execute("SELECT name FROM companies WHERE symbol = ?",
                                  (f.parent.name,)).fetchone()
             return (f"This is not {sym}'s report: it is the same file as "
                     f"data/{f.parent.name}/{f.name}"
                     f"{' (' + other[0] + ')' if other else ''}. Choose the right PDF.")
     try:
-        with pymupdf.open(stream=data, filetype="pdf") as doc:
+        with manual._open_pdf(data) as doc:
             texts = [doc[i].get_text() for i in range(min(validate.NAME_PAGES, doc.page_count))]
     except Exception:
         return None   # damaged files are reported by the page check
@@ -708,17 +804,101 @@ def _wrong_company(conn, sym: str, name: str, data: bytes) -> str | None:
             f"If it really is {sym}'s report, tick \"Upload anyway\".")
 
 
+UPLOAD_CHUNK = 1 << 20
+
+
+def _upload_limits() -> tuple[int, int]:
+    up = get_config().upload
+    return int(up.max_files), int(up.max_mb) * 1024 * 1024
+
+
+async def _save_upload(f: UploadFile, folder: Path, max_bytes: int) -> Path:
+    """Copy one uploaded file to a temp file in chunks (never all in memory), refusing it
+    past max_bytes (413) or when it does not start with %PDF (400)."""
+    name = f.filename or "report.pdf"
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=folder)
+    path = Path(tmp)
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as out:
+            first = True
+            while chunk := await f.read(UPLOAD_CHUNK):
+                if first and not chunk.startswith(b"%PDF"):
+                    raise HTTPException(400, f"{name}: not a PDF file.")
+                first = False
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(413, f"{name} is larger than "
+                                             f"{max_bytes // (1024 * 1024)} MB "
+                                             f"(upload.max_mb in config.yaml).")
+                out.write(chunk)
+        if size == 0:
+            raise HTTPException(400, f"{name}: the file is empty.")
+    except BaseException:
+        _remove_temp(path)
+        raise
+    return path
+
+
 @app.post("/api/reports/upload")
-async def upload_report(symbol: str = Form(...), fy: str = Form(...),
+async def upload_report(request: Request, symbol: str = Form(...), fy: str = Form(...),
                         files: list[UploadFile] = File(...), anyway: bool = Form(False)):
     """Add an annual report by hand (replaces a damaged / failed download).
 
     Every page is read before it is accepted; the old file is kept as *.bak; the pages are
     extracted right away. An open hold for that year is resumed with the new file.
     """
-    payload = [(f.filename or "report.pdf", await f.read()) for f in files]
+    max_files, max_bytes = _upload_limits()
+    if len(files) > max_files:
+        raise HTTPException(400, f"At most {max_files} files per upload (upload.max_files in "
+                                 f"config.yaml); {len(files)} were sent.")
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > max_files * max_bytes + (1 << 20):
+        raise HTTPException(413, "The upload is too large.")
+    folder = get_config().paths.data / ".uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    _sweep_uploads(folder)
+    temps: list[Path] = []
+    try:
+        for f in files:
+            temps.append(await _save_upload(f, folder, max_bytes))
+        payload = [(f.filename or "report.pdf", t) for f, t in zip(files, temps)]
+        return await _attach_upload(symbol, fy, payload, anyway)
+    finally:
+        for t in temps:
+            _remove_temp(t)
+
+
+def _remove_temp(path: Path) -> None:
+    """Delete an upload temp file. On Windows a PDF that failed to open can stay locked
+    until the library object is collected: collect and retry; leftovers are swept later."""
+    for attempt in range(2):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == 0:
+                import gc
+                gc.collect()
+    log.warning("upload: could not delete temp file %s now; it is removed on a later upload",
+                path)
+
+
+def _sweep_uploads(folder: Path, max_age_s: int = 3600) -> None:
+    """Remove upload temp files left behind (locked at the time, or a crash)."""
+    cutoff = datetime.now().timestamp() - max_age_s
+    for f in folder.glob("tmp*.pdf"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass   # still locked: try again next time
+
+
+async def _attach_upload(symbol: str, fy: str, payload: list[tuple[str, Path]],
+                         anyway: bool) -> dict:
     log.info("upload: %s %s received %s", symbol.upper(), fy,
-             ", ".join(f"{n} ({len(b) / 1e6:.1f} MB)" for n, b in payload))
+             ", ".join(f"{n} ({p.stat().st_size / 1e6:.1f} MB)" for n, p in payload))
     detected = None
     if fy == "auto":
         detected = await asyncio.to_thread(detect_fy, payload[0][1])
@@ -731,27 +911,28 @@ async def upload_report(symbol: str = Form(...), fy: str = Form(...),
     names = ", ".join(n for n, _ in payload)
 
     def work() -> dict:
-        conn = db.connect(get_config().db_path, check_same_thread=False)
-        try:
-            row = _symbol_row(conn, symbol)
-            sym = row["symbol"]
-            if not anyway:
-                problem = _wrong_company(conn, sym, row["name"], payload[0][1])
-                if problem:
-                    raise WrongFile(problem)
-            h = holds.open_hold(conn, sym, fy)
-            if h is not None and h["step"] != "classify":
-                r = manual.attach_report(conn, sym, fy, payload, run_extract=False)
-                res = holds.resume(conn, sym, fy)
-                return _upload_result(r, names, detected, res.stage not in ("on_hold",),
-                                      res.stage, f"hold resumed -> {res.stage}. {res.message}")
-            r = manual.attach_report(conn, sym, fy, payload)
-            ok = r.stage == "extracted"
-            return _upload_result(r, names, detected, ok, r.stage,
-                                  f"pages extracted ({r.message}). Re-queue it for the AI step."
-                                  if ok else f"but {r.stage}: {r.message}")
-        finally:
-            conn.close()
+        with locks.symbol_lock(symbol):   # not at the same time as a resume / delete (B9)
+            conn = db.connect(get_config().db_path, check_same_thread=False)
+            try:
+                row = _symbol_row(conn, symbol)
+                sym = row["symbol"]
+                if not anyway:
+                    problem = _wrong_company(conn, sym, row["name"], payload[0][1])
+                    if problem:
+                        raise WrongFile(problem)
+                h = holds.open_hold(conn, sym, fy)
+                if h is not None and h["step"] != "classify":
+                    r = manual.attach_report(conn, sym, fy, payload, run_extract=False)
+                    res = holds.resume(conn, sym, fy)
+                    return _upload_result(r, names, detected, res.stage not in ("on_hold",),
+                                          res.stage, f"hold resumed -> {res.stage}. {res.message}")
+                r = manual.attach_report(conn, sym, fy, payload)
+                ok = r.stage == "extracted"
+                return _upload_result(r, names, detected, ok, r.stage,
+                                      f"pages extracted ({r.message}). Re-queue it for the AI step."
+                                      if ok else f"but {r.stage}: {r.message}")
+            finally:
+                conn.close()
 
     try:
         out = await asyncio.to_thread(work)
@@ -827,7 +1008,7 @@ def run_cleanup(body: CleanupBody, conn=Depends(get_conn)):
 
 # ------------------------------------------------------------------ watchlist
 @app.get("/api/watchlist")
-def watchlist(conn=Depends(get_conn)):
+def watchlist(conn=Depends(get_read_conn)):
     older, newer = sorted(get_config().years)
     return clean({"older": older, "newer": newer, "rows": ui_data.watchlist_rows(conn)})
 
@@ -939,8 +1120,9 @@ def start_extract(body: ExtractBody, conn=Depends(get_conn)):
             job.progress = {"i": i, "n": len(targets), "symbol": sym}
             job.emit("working", symbol=sym, fy=fy)
             try:
-                stage = holds.extract_one(conn, sym, fy, rest[0] if rest else "downloaded",
-                                          force=body.force)
+                with locks.symbol_lock(sym):
+                    stage = holds.extract_one(conn, sym, fy, rest[0] if rest else "downloaded",
+                                              force=body.force)
                 detail = None
                 company = db.company_by_symbol(conn, sym)
                 row = db.get_stage(conn, company["id"], fy) if company else None
@@ -984,7 +1166,8 @@ def start_import(body: ImportBody, conn=Depends(get_conn)):
                 break
             sym, fy = path.parent.name, path.stem.split("_")[-1]
             job.progress = {"i": i, "n": len(paths), "symbol": sym}
-            r = importer.import_file(conn, path, replace_manual=body.replace_manual)
+            with locks.symbol_lock(sym):
+                r = importer.import_file(conn, path, replace_manual=body.replace_manual)
             state = {"imported": "done_item", "needs_confirmation": "needs_confirmation",
                      "on_hold": "on_hold"}.get(r.status, "error")
             job.emit(state, symbol=sym, fy=fy, detail=r.summary())
@@ -1054,13 +1237,13 @@ async def job_events(job_id: int, request: Request, after: int = 0):
         while True:
             if await request.is_disconnected():
                 return
-            new = job.events[sent:]
+            new = job.events_after(sent)
             for ev in new:
                 sent = ev["seq"]
                 yield f"id: {ev['seq']}\nevent: job\ndata: {json.dumps(clean(ev))}\n\n"
             if new:
                 idle = 0.0
-            if job.status != "running" and sent >= len(job.events):
+            if job.status != "running" and sent >= job.last_seq:
                 yield "event: end\ndata: {}\n\n"
                 return
             await asyncio.sleep(0.25)
@@ -1076,3 +1259,57 @@ async def job_events(job_id: int, request: Request, after: int = 0):
 @app.get("/api/health")
 def health():
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ delete a stock
+class DeleteStockBody(BaseModel):
+    confirm: str
+    block: bool = False
+    prune_empty_nodes: bool = False
+    record: bool = True
+
+
+def _job_on(symbol: str) -> Job | None:
+    """A running job whose items or params name the symbol."""
+    word = purge.word_re(symbol)
+    for job in jobs.running():
+        if any(key.split(" ")[0] == symbol for key in list(job.items)) or \
+                word.search(json.dumps(job.params, default=str)):
+            return job
+    return None
+
+
+@app.get("/api/stocks/{symbol}/delete-preview")
+def delete_preview(symbol: str, conn=Depends(get_read_conn)):
+    """What deleting the stock would remove (changes nothing)."""
+    try:
+        p = purge.plan(conn, symbol)
+    except purge.PurgeError as e:
+        raise HTTPException(404, str(e))
+    return clean({"plan": p, "text": purge.format_plan(p)})
+
+
+@app.post("/api/stocks/{symbol}/delete")
+def delete_stock(symbol: str, body: DeleteStockBody, conn=Depends(get_conn)):
+    """Delete every trace of the stock. body.confirm must equal the symbol."""
+    symbol = symbol.strip().upper()
+    if body.confirm.strip() != symbol:
+        raise HTTPException(400, f"Type {symbol} exactly to confirm. Nothing was deleted.")
+    job = _job_on(symbol)
+    if job:
+        raise HTTPException(409, f"{symbol} is being processed by job #{job.id}. "
+                                 "Stop it or wait.")
+    try:
+        with locks.symbol_lock(symbol):
+            result = purge.purge(conn, symbol, block_it=body.block,
+                                 prune_empty_nodes=body.prune_empty_nodes, record=body.record)
+    except purge.PurgeError as e:
+        raise HTTPException(404, str(e))
+    drop = purge.job_items_to_drop(symbol)
+    for j in list(jobs.jobs.values()):   # the Jobs page stops showing the stock
+        for key in [k for k in list(j.items) if drop.match(k)]:
+            j.items.pop(key, None)
+    # the symbol is not logged: logs/purge.log is the only record that it existed
+    log.warning("a stock was deleted (%d database rows, %d files); see logs/purge.log",
+                result["rows"], result["files"])
+    return clean(result)

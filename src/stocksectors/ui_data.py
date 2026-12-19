@@ -356,20 +356,39 @@ def tree_combined(conn: sqlite3.Connection) -> dict:
 def node_companies_combined(conn: sqlite3.Connection, node_id: int,
                             min_share: float = 0.0) -> list[dict]:
     """Companies with a business in this node or below, both years side by side."""
+    return _companies_by_node(conn, {node_id}, min_share).get(node_id, [])
+
+
+def leaf_companies_combined(conn: sqlite3.Connection, min_share: float = 0.0) -> dict[int, list[dict]]:
+    """node_companies_combined for every leaf node (no approved children) at once: what
+    the sector tree shows under each opened leaf, in one query instead of one per leaf."""
+    parents = {r[0] for r in conn.execute(
+        "SELECT DISTINCT parent_id FROM taxonomy_nodes WHERE status = 'approved' "
+        "AND parent_id IS NOT NULL")}
+    leaves = {r[0] for r in conn.execute(
+        "SELECT id FROM taxonomy_nodes WHERE status = 'approved'")} - parents
+    return _companies_by_node(conn, leaves, min_share)
+
+
+def _companies_by_node(conn: sqlite3.Connection, node_ids: set[int],
+                       min_share: float) -> dict[int, list[dict]]:
     older, newer = _years()
     _, pn = _subtree_links(conn, newer)
     _, po = _subtree_links(conn, older)
-    a_new = {k[1]: v for k, v in _per_company(pn).items() if k[0] == node_id}
-    a_old = {k[1]: v for k, v in _per_company(po).items() if k[0] == node_id}
-    out = []
-    for cid in set(a_new) | set(a_old):
-        base = a_new.get(cid) or a_old.get(cid)
+    a_new = {k: v for k, v in _per_company(pn).items() if k[0] in node_ids}
+    a_old = {k: v for k, v in _per_company(po).items() if k[0] in node_ids}
+    out: dict[int, list[dict]] = {}
+    for key in set(a_new) | set(a_old):
+        node, cid = key
+        base = a_new.get(key) or a_old.get(key)
         row = {"company_id": cid, "symbol": base["symbol"], "name": base["name"],
-               **_combine(a_new.get(cid), a_old.get(cid))}
+               **_combine(a_new.get(key), a_old.get(key))}
         share = row["share_new"] if row["share_new"] is not None else row["share_old"]
         if (share or 0) >= min_share:
-            out.append(row)
-    return sorted(out, key=lambda x: -(x["revenue_new"] or x["revenue_old"] or 0))
+            out.setdefault(node, []).append(row)
+    for rows in out.values():
+        rows.sort(key=lambda x: -(x["revenue_new"] or x["revenue_old"] or 0))
+    return out
 
 
 def sector_growth(conn: sqlite3.Connection) -> list[dict]:

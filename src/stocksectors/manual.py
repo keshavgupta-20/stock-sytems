@@ -5,6 +5,7 @@ PyMuPDF can read every page, so a second cut-off download is refused up front.
 """
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -33,12 +34,24 @@ class Attached:
     message: str
 
 
-def check_pdf(name: str, data: bytes) -> int:
-    """Page count of a readable PDF; raises ManualReportError otherwise."""
-    if not data.startswith(b"%PDF"):
+def _head(data: bytes | Path, n: int = 5) -> bytes:
+    if isinstance(data, Path):
+        with data.open("rb") as f:
+            return f.read(n)
+    return data[:n]
+
+
+def _open_pdf(data: bytes | Path):
+    return pymupdf.open(data) if isinstance(data, Path) else \
+        pymupdf.open(stream=data, filetype="pdf")
+
+
+def check_pdf(name: str, data: bytes | Path) -> int:
+    """Page count of a readable PDF (bytes or a file); raises ManualReportError otherwise."""
+    if not _head(data).startswith(b"%PDF"):
         raise ManualReportError(f"{name}: not a PDF file.")
     try:
-        with pymupdf.open(stream=data, filetype="pdf") as doc:
+        with _open_pdf(data) as doc:
             if doc.page_count == 0:
                 raise ManualReportError(f"{name}: the PDF has no pages.")
             for page in doc:  # a cut-off file fails here, not at open()
@@ -52,12 +65,13 @@ def check_pdf(name: str, data: bytes) -> int:
 
 
 def attach_report(conn: sqlite3.Connection, symbol: str, fy: str,
-                  files: list[tuple[str, bytes]], run_extract: bool = True) -> Attached:
+                  files: list[tuple[str, bytes | Path]], run_extract: bool = True) -> Attached:
     """Store PDF(s) as data/<SYMBOL>/annual_report_<FY>.pdf (or _partN), set the stage
     to downloaded, and by default extract the pages right away.
 
     Several files are treated as parts of one report, in the order given. Existing
-    report files for that year are kept as *.replaced, not deleted.
+    report files for that year are kept as *.replaced, not deleted. Each file is given
+    as bytes or as the path of a file to copy (an upload saved to a temp file).
     """
     cfg = get_config()
     symbol = symbol.strip().upper()
@@ -84,7 +98,10 @@ def attach_report(conn: sqlite3.Connection, symbol: str, fy: str,
     else:
         targets = [folder / f"annual_report_{fy}_part{i}.pdf" for i in range(1, len(files) + 1)]
     for target, (_, data) in zip(targets, files):
-        target.write_bytes(data)
+        if isinstance(data, Path):
+            shutil.copyfile(data, target)
+        else:
+            target.write_bytes(data)
 
     names = ", ".join(n for n, _ in files)
     db.set_stage(conn, company["id"], fy, "downloaded",

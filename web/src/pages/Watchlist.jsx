@@ -1,12 +1,12 @@
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { Card, Empty, ErrorBox, Growth, Loading } from "../components/ui";
-import { useApp, useData } from "../context";
+import { useApp, useApi } from "../context";
 import { money } from "../format";
 
 export default function Watchlist() {
   const { run } = useApp();
-  const { data, error, loading } = useData(() => api("/api/watchlist"), []);
+  const { data, error, loading } = useApi("/api/watchlist");
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   const { older, newer, rows } = data;

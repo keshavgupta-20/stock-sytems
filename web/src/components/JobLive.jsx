@@ -13,6 +13,8 @@ const ITEM_STATE = {
 };
 const FAILED = new Set(["failed", "on_hold", "error"]);
 
+const lastSeq = (events) => (events?.length ? events[events.length - 1].seq : 0);
+
 // Live view of one background job via Server-Sent Events. Failures appear the moment
 // they happen; a fetch that keeps failing asks Retry / Hold / Stop right here.
 export default function JobLive({ jobId, onFinished, compact = false }) {
@@ -33,7 +35,7 @@ export default function JobLive({ jobId, onFinished, compact = false }) {
       if (cancelled) return;
       setJob(j);
       setEvents(j.events || []);
-      es = new EventSource(`/api/jobs/${jobId}/events?after=${(j.events || []).length}`);
+      es = new EventSource(`/api/jobs/${jobId}/events?after=${lastSeq(j.events)}`);
       es.onopen = () => setConnected(true);
       es.addEventListener("job", (m) => {
         const ev = JSON.parse(m.data);
@@ -49,7 +51,14 @@ export default function JobLive({ jobId, onFinished, compact = false }) {
         }
       });
       es.addEventListener("end", () => { es.close(); setConnected(false); });
-      es.onerror = () => setConnected(false);
+      // EventSource reconnects by itself; once the job has ended (or the server forgot it)
+      // that would go on for ever, so check once and close
+      es.onerror = () => {
+        setConnected(false);
+        api(`/api/jobs/${jobId}`).then((cur) => {
+          if (cur.status !== "running") { es.close(); setJob((x) => ({ ...x, ...cur })); }
+        }).catch(() => es.close());
+      };
     }).catch((e) => toast("error", e.message));
     return () => { cancelled = true; es?.close(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -58,7 +67,7 @@ export default function JobLive({ jobId, onFinished, compact = false }) {
   // a finished job no longer streams: re-read it after any action (upload, resume, skip...)
   const refetch = () => api(`/api/jobs/${jobId}`).then((j) => {
     setJob((cur) => ({ ...cur, ...j }));
-    setEvents((cur) => (j.events.length > cur.length ? j.events : cur));
+    setEvents((cur) => (lastSeq(j.events) > lastSeq(cur) ? j.events : cur));
   }).catch(() => {});
   useEffect(() => { if (job && job.status !== "running") refetch(); /* eslint-disable-next-line */ }, [version]);
 

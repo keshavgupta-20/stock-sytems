@@ -1,6 +1,51 @@
 {
-  "exported_at": "2026-12-19T19:00:57",
+  "exported_at": "2026-12-19T20:50:12",
   "nodes": [
+    {
+      "id": 213,
+      "parent_id": null,
+      "level": 1,
+      "name": "Agriculture",
+      "path": "Agriculture",
+      "description": "Growing crops, fruit and plantation produce, and livestock farming",
+      "aliases": []
+    },
+    {
+      "id": 218,
+      "parent_id": 213,
+      "level": 2,
+      "name": "Animal Husbandry",
+      "path": "Agriculture > Animal Husbandry",
+      "description": "Livestock, poultry and aquaculture farming and the feed and inputs they use",
+      "aliases": []
+    },
+    {
+      "id": 219,
+      "parent_id": 218,
+      "level": 3,
+      "name": "Animal Feed",
+      "path": "Agriculture > Animal Husbandry > Animal Feed",
+      "description": "Compound cattle, poultry, aqua and other animal feed and feed supplements",
+      "aliases": []
+    },
+    {
+      "id": 214,
+      "parent_id": 213,
+      "level": 2,
+      "name": "Farming",
+      "path": "Agriculture > Farming",
+      "description": "Growing and selling crops, fruit and plantation produce",
+      "aliases": []
+    },
+    {
+      "id": 215,
+      "parent_id": 214,
+      "level": 3,
+      "name": "Horticulture and Plantations",
+      "path": "Agriculture > Farming > Horticulture and Plantations",
+      "description": "Fruit orchards, vegetables, tea, coffee, rubber and spice plantations",
+      "aliases": []
+    },
     {
       "id": 136,
       "parent_id": null,
@@ -26,6 +71,15 @@
       "name": "Body and Structural Components",
       "path": "Automobiles and Auto Components > Auto Components > Body and Structural Components",
       "description": "Pressed sheet-metal parts, sub-assemblies and structural components for vehicles",
+      "aliases": []
+    },
+    {
+      "id": 224,
+      "parent_id": 137,
+      "level": 3,
+      "name": "Castings and Forgings",
+      "path": "Automobiles and Auto Components > Auto Components > Castings and Forgings",
+      "description": "Ferrous and aluminium castings and forgings supplied to vehicle and engine makers",
       "aliases": []
     },
     {
@@ -98,6 +152,15 @@
       "name": "Ready Mix Concrete",
       "path": "Building Materials > Concrete Products > Ready Mix Concrete",
       "description": "Concrete mixed in batch plants and delivered to construction sites",
+      "aliases": []
+    },
+    {
+      "id": 216,
+      "parent_id": 102,
+      "level": 2,
+      "name": "Doors and Windows",
+      "path": "Building Materials > Doors and Windows",
+      "description": "Doors, windows and frames of steel, aluminium, uPVC or wood for buildings",
       "aliases": []
     },
     {
@@ -269,6 +332,15 @@
       "aliases": []
     },
     {
+      "id": 225,
+      "parent_id": 98,
+      "level": 3,
+      "name": "Electronics Manufacturing Services",
+      "path": "Capital Goods > Contract Manufacturing > Electronics Manufacturing Services",
+      "description": "Contract making of electronic products, PCB assemblies and consumer appliances for brands",
+      "aliases": []
+    },
+    {
       "id": 99,
       "parent_id": 98,
       "level": 3,
@@ -315,6 +387,15 @@
       "name": "Power Protection and Control Systems",
       "path": "Capital Goods > Electrical Equipment > Power Protection and Control Systems",
       "description": "Control and relay panels, bus transfer systems and other protection and switching systems for power plants and substations",
+      "aliases": []
+    },
+    {
+      "id": 220,
+      "parent_id": 62,
+      "level": 3,
+      "name": "Wires and Cables",
+      "path": "Capital Goods > Electrical Equipment > Wires and Cables",
+      "description": "Power, control and optical fibre cables and electrical wires",
       "aliases": []
     },
     {
@@ -450,6 +531,24 @@
       ]
     },
     {
+      "id": 226,
+      "parent_id": 103,
+      "level": 2,
+      "name": "Railway Equipment",
+      "path": "Capital Goods > Railway Equipment",
+      "description": "Rolling stock, railway subsystems and components",
+      "aliases": []
+    },
+    {
+      "id": 227,
+      "parent_id": 226,
+      "level": 3,
+      "name": "Railway Subsystems and Components",
+      "path": "Capital Goods > Railway Equipment > Railway Subsystems and Components",
+      "description": "HVAC, doors, gangways, pantry and other subsystems and parts for trains and metros",
+      "aliases": []
+    },
+    {
       "id": 175,
       "parent_id": 103,
       "level": 2,
@@ -522,12 +621,39 @@
       "aliases": []
     },
     {
+      "id": 229,
+      "parent_id": 85,
+      "level": 3,
+      "name": "Fluorochemicals",
+      "path": "Chemicals > Inorganic Chemicals > Fluorochemicals",
+      "description": "Fluorine-based chemicals such as aluminium fluoride, hydrofluoric acid and fluoride salts",
+      "aliases": []
+    },
+    {
+      "id": 228,
+      "parent_id": 85,
+      "level": 3,
+      "name": "Industrial Acids",
+      "path": "Chemicals > Inorganic Chemicals > Industrial Acids",
+      "description": "Sulphuric acid, oleum, nitric and other bulk inorganic acids and their derivatives",
+      "aliases": []
+    },
+    {
       "id": 86,
       "parent_id": 85,
       "level": 3,
       "name": "Industrial Salt",
       "path": "Chemicals > Inorganic Chemicals > Industrial Salt",
       "description": "Sea and brine salt sold to chemical makers, mainly chlor-alkali plants",
+      "aliases": []
+    },
+    {
+      "id": 201,
+      "parent_id": 85,
+      "level": 3,
+      "name": "Metal Salts",
+      "path": "Chemicals > Inorganic Chemicals > Metal Salts",
+      "description": "Inorganic salts of copper, zinc, nickel and other metals",
       "aliases": []
     },
     {
@@ -623,6 +749,15 @@
       "aliases": []
     },
     {
+      "id": 217,
+      "parent_id": 45,
+      "level": 3,
+      "name": "Building Construction",
+      "path": "Construction and Engineering > EPC Contractors > Building Construction",
+      "description": "Contract construction of commercial, residential, institutional and hospital buildings",
+      "aliases": []
+    },
+    {
       "id": 46,
       "parent_id": 45,
       "level": 3,
@@ -704,6 +839,24 @@
       "aliases": []
     },
     {
+      "id": 211,
+      "parent_id": 38,
+      "level": 2,
+      "name": "Jewellery",
+      "path": "Consumer Goods > Jewellery",
+      "description": "Gold, diamond and silver jewellery makers and jewellery retailers",
+      "aliases": []
+    },
+    {
+      "id": 212,
+      "parent_id": 211,
+      "level": 3,
+      "name": "Gold Jewellery",
+      "path": "Consumer Goods > Jewellery > Gold Jewellery",
+      "description": "Makers and wholesalers of gold jewellery and ornaments",
+      "aliases": []
+    },
+    {
       "id": 92,
       "parent_id": 38,
       "level": 2,
@@ -775,6 +928,24 @@
       "name": "Capital Markets",
       "path": "Financial Services > Capital Markets",
       "description": "Stock broking, exchanges, depositories, market intermediaries and trading firms",
+      "aliases": []
+    },
+    {
+      "id": 223,
+      "parent_id": 18,
+      "level": 3,
+      "name": "Foreign Exchange Services",
+      "path": "Financial Services > Capital Markets > Foreign Exchange Services",
+      "description": "Money changing: buying and selling foreign currency, forex cards and remittances",
+      "aliases": []
+    },
+    {
+      "id": 221,
+      "parent_id": 18,
+      "level": 3,
+      "name": "Investment Banking",
+      "path": "Financial Services > Capital Markets > Investment Banking",
+      "description": "Merchant banking: arranging debt and equity issues, advisory and placement fees",
       "aliases": []
     },
     {
@@ -883,6 +1054,33 @@
       "name": "Healthcare",
       "path": "Healthcare",
       "description": "Hospitals, diagnostics, medical devices and healthcare services",
+      "aliases": []
+    },
+    {
+      "id": 202,
+      "parent_id": 35,
+      "level": 2,
+      "name": "Healthcare Services",
+      "path": "Healthcare > Healthcare Services",
+      "description": "Hospitals, clinics, diagnostics and pharmacies that treat or serve patients",
+      "aliases": []
+    },
+    {
+      "id": 203,
+      "parent_id": 202,
+      "level": 3,
+      "name": "Hospitals and Clinics",
+      "path": "Healthcare > Healthcare Services > Hospitals and Clinics",
+      "description": "Hospitals and clinics providing surgery, treatment and consultation, general or specialty",
+      "aliases": []
+    },
+    {
+      "id": 204,
+      "parent_id": 202,
+      "level": 3,
+      "name": "Pharmacies",
+      "path": "Healthcare > Healthcare Services > Pharmacies",
+      "description": "Retail pharmacies selling medicines to patients",
       "aliases": []
     },
     {
@@ -1178,6 +1376,15 @@
       "aliases": []
     },
     {
+      "id": 205,
+      "parent_id": 171,
+      "level": 3,
+      "name": "Bitumen and Bitumen Products",
+      "path": "Oil and Gas > Midstream and Distribution > Bitumen and Bitumen Products",
+      "description": "Importing, processing and selling bitumen, modified bitumen and emulsions for road building",
+      "aliases": []
+    },
+    {
       "id": 141,
       "parent_id": 171,
       "level": 3,
@@ -1216,6 +1423,15 @@
       ]
     },
     {
+      "id": 230,
+      "parent_id": 75,
+      "level": 3,
+      "name": "Seismic and Geophysical Services",
+      "path": "Oil and Gas > Oilfield Services > Seismic and Geophysical Services",
+      "description": "Seismic data acquisition, processing and other geophysical surveys for oil and gas explorers",
+      "aliases": []
+    },
+    {
       "id": 125,
       "parent_id": null,
       "level": 1,
@@ -1240,6 +1456,24 @@
       "name": "Bulk Bags",
       "path": "Paper and Packaging > Flexible Packaging > Bulk Bags",
       "description": "Flexible intermediate bulk containers (FIBC) and jumbo bags for powders and granules",
+      "aliases": []
+    },
+    {
+      "id": 206,
+      "parent_id": 125,
+      "level": 2,
+      "name": "Rigid Packaging",
+      "path": "Paper and Packaging > Rigid Packaging",
+      "description": "Glass, plastic and metal containers, bottles, caps and closures",
+      "aliases": []
+    },
+    {
+      "id": 207,
+      "parent_id": 206,
+      "level": 3,
+      "name": "Glass Containers",
+      "path": "Paper and Packaging > Rigid Packaging > Glass Containers",
+      "description": "Glass bottles and jars for beverages, food, pharma and cosmetics",
       "aliases": []
     },
     {
@@ -1412,6 +1646,15 @@
       ]
     },
     {
+      "id": 222,
+      "parent_id": 65,
+      "level": 2,
+      "name": "Leather and Footwear",
+      "path": "Textiles > Leather and Footwear",
+      "description": "Tanning of hides into finished leather and making leather goods and footwear",
+      "aliases": []
+    },
+    {
       "id": 173,
       "parent_id": 65,
       "level": 2,
@@ -1436,6 +1679,15 @@
       "name": "Fabrics",
       "path": "Textiles > Textile Manufacturing > Fabrics",
       "description": "Woven or knitted fabrics made and sold to garment makers and traders",
+      "aliases": []
+    },
+    {
+      "id": 231,
+      "parent_id": 173,
+      "level": 3,
+      "name": "Home Textiles",
+      "path": "Textiles > Textile Manufacturing > Home Textiles",
+      "description": "Bed linen, towels and other bath and bedding products",
       "aliases": []
     },
     {
@@ -1583,6 +1835,15 @@
       ]
     },
     {
+      "id": 208,
+      "parent_id": 113,
+      "level": 3,
+      "name": "Road Freight Transport",
+      "path": "Transport and Logistics > Logistics Services > Road Freight Transport",
+      "description": "Carrying goods by trucks and road tankers for customers",
+      "aliases": []
+    },
+    {
       "id": 131,
       "parent_id": 112,
       "level": 2,
@@ -1598,6 +1859,24 @@
       "name": "Port Operations",
       "path": "Transport and Logistics > Ports > Port Operations",
       "description": "Cargo handling, marine services and related SEZ land development at ports",
+      "aliases": []
+    },
+    {
+      "id": 209,
+      "parent_id": 112,
+      "level": 2,
+      "name": "Shipping",
+      "path": "Transport and Logistics > Shipping",
+      "description": "Owning and chartering ships that carry cargo by sea",
+      "aliases": []
+    },
+    {
+      "id": 210,
+      "parent_id": 209,
+      "level": 3,
+      "name": "Tanker Shipping",
+      "path": "Transport and Logistics > Shipping > Tanker Shipping",
+      "description": "Owning and chartering tankers that carry crude, petroleum products, LPG and bitumen",
       "aliases": []
     },
     {
@@ -1718,5 +1997,58 @@
       "aliases": []
     }
   ],
-  "pending_proposals": []
+  "pending_proposals": [
+    {
+      "proposal_id": 234,
+      "path": "Paper and Packaging > Rigid Packaging > Plastic Containers and Closures"
+    },
+    {
+      "proposal_id": 235,
+      "path": "Utilities > Renewable Power > Wind Power"
+    },
+    {
+      "proposal_id": 236,
+      "path": "Consumer Goods > Personal Care"
+    },
+    {
+      "proposal_id": 237,
+      "path": "Consumer Goods > Personal Care > OTC Health Products"
+    },
+    {
+      "proposal_id": 238,
+      "path": "Consumer Goods > Personal Care > Hygiene Products"
+    },
+    {
+      "proposal_id": 239,
+      "path": "Consumer Goods > Packaged Foods > Non-Alcoholic Beverages"
+    },
+    {
+      "proposal_id": 240,
+      "path": "Information Technology > IT Services > Data Centres"
+    },
+    {
+      "proposal_id": 241,
+      "path": "Paper and Packaging > Paper Manufacturing"
+    },
+    {
+      "proposal_id": 242,
+      "path": "Paper and Packaging > Paper Manufacturing > Paper and Paperboard"
+    },
+    {
+      "proposal_id": 243,
+      "path": "Chemicals > Inorganic Chemicals > Chlor-Alkali"
+    },
+    {
+      "proposal_id": 244,
+      "path": "Consumer Goods > Household Products > Soaps and Detergents"
+    },
+    {
+      "proposal_id": 245,
+      "path": "Consumer Goods > Sugar and Ethanol"
+    },
+    {
+      "proposal_id": 246,
+      "path": "Consumer Goods > Sugar and Ethanol > Sugar"
+    }
+  ]
 }

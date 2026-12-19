@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from .errors import UserError
+
 
 def parse_listing_date(text: str) -> str | None:
     """'06-OCT-2008' -> '2008-10-06'; None when blank or unparseable."""
@@ -73,7 +75,7 @@ def add_note(conn: sqlite3.Connection, company_id: int, body: str) -> None:
     """Store a free-text note for a company."""
     body = (body or "").strip()
     if not body:
-        raise ValueError("Note is empty. Type some text first.")
+        raise UserError("Note is empty. Type some text first.")
     from .db import now
     conn.execute("INSERT INTO notes (company_id, body, created_at) VALUES (?, ?, ?)",
                  (company_id, body, now()))
