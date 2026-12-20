@@ -434,6 +434,8 @@ def check_and_extract(conn: sqlite3.Connection, symbol: str, fy: str, force: boo
     folder = cfg.paths.data / symbol
     if status and status["stage"] in ("on_hold", "skipped", "waiting"):
         return status["stage"]       # only the owner moves it: resume / skip / Waiting tab
+    if status and status["stage"] == "imported" and not force:
+        return "imported"            # done; may have no pages file (owner's own sectors)
     if status and status["stage"] not in ("downloaded", "pending", "needs_ocr") and \
             (folder / f"pages_{fy}.txt").exists() and not force:
         return status["stage"]
