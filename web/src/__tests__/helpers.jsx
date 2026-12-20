@@ -6,12 +6,12 @@ window.scrollTo = () => {};
 // fetch stub: answers by path prefix with JSON; counts calls per path
 export function mockApi(routes) {
   const calls = [];
-  const fn = vi.fn(async (url) => {
+  const fn = vi.fn(async (url, opts = {}) => {
     const path = String(url);
     calls.push(path);
     const key = Object.keys(routes).sort((a, b) => b.length - a.length).find((k) => path.startsWith(k));
     if (!key) return new Response(JSON.stringify({ detail: `no mock for ${path}` }), { status: 404, headers: { "content-type": "application/json" } });
-    const body = typeof routes[key] === "function" ? await routes[key](path) : routes[key];
+    const body = typeof routes[key] === "function" ? await routes[key](path, opts) : routes[key];
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
   fn.calls = calls;

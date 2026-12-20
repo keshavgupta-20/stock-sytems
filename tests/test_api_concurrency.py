@@ -65,9 +65,13 @@ def test_get_routes_do_not_write(client, monkeypatch):
     cid, sym = first["company_id"], first["symbol"]
     opened = []
     real = db.connect
+    current = {"url": ""}
+    # GET /api/holds may put downloads that never finished on hold (hold_stuck): it writes
+    writes_on_purpose = {"/api/holds"}
 
     def spy(p, *a, **k):
-        opened.append(k.get("readonly", False))
+        if current["url"] not in writes_on_purpose:
+            opened.append(k.get("readonly", False))
         return real(p, *a, **k)
     monkeypatch.setattr(db, "connect", spy)
     skip = {"/api/jobs/{job_id}/events", "/api/files/{symbol}/{name}"}
@@ -77,6 +81,7 @@ def test_get_routes_do_not_write(client, monkeypatch):
             continue
         url = (route.path.replace("{node_id}", str(node)).replace("{company_id}", str(cid))
                .replace("{symbol}", sym).replace("{fy}", "FY26").replace("{job_id}", "1"))
+        current["url"] = url
         r = tc.get(url)
         assert r.status_code < 500, (url, r.status_code, r.text)
     raw = sqlite3.connect(str(path))

@@ -24,6 +24,8 @@ from . import db, extract, pipeline, validate
 from .config import get_config
 
 OPEN = ("waiting_owner", "blocked", "retrying")
+# closed: resolved (step succeeded), skipped (left out), moved (set aside on the Waiting tab)
+CLOSED = ("resolved", "skipped", "moved")
 STEPS = ("download", "validate", "extract", "classify")
 STOPPED = "Failed again after replacement; stopped. "
 
@@ -126,15 +128,18 @@ def hold(conn: sqlite3.Connection, symbol: str, fy: str, step: str, reason: str,
 
 
 def resolve(conn: sqlite3.Connection, symbol: str, fy: str, note: str | None = None,
-            commit: bool = True) -> int:
-    """Close the open hold of a company-year after its step succeeded. Returns count."""
+            commit: bool = True, status: str = "resolved") -> int:
+    """Close the open hold of a company-year after its step succeeded (or, with
+    status='moved', when the owner sets it aside on the Waiting tab). Returns count."""
+    if status not in CLOSED:
+        raise ValueError(f"not a closed hold status: {status}")
     current = open_hold(conn, symbol, fy)
     if current is None:
         return 0
-    conn.execute("UPDATE holds SET status = 'resolved', resolved_at = ?, owner_note = CASE "
+    conn.execute("UPDATE holds SET status = ?, resolved_at = ?, owner_note = CASE "
                  "WHEN ? IS NULL THEN owner_note WHEN owner_note IS NULL THEN ? "
                  "ELSE owner_note || '; ' || ? END WHERE id = ?",
-                 (db.now(), note, note, note, current["id"]))
+                 (status, db.now(), note, note, note, current["id"]))
     if commit:
         conn.commit()
     write_report(conn)
@@ -231,7 +236,7 @@ def write_report(conn: sqlite3.Connection, path: Path | None = None,
             if h["owner_note"]:
                 out.append(f"- **Your note:** {h['owner_note']}")
             out.append("")
-    closed = conn.execute("SELECT * FROM holds WHERE status IN ('resolved', 'skipped') "
+    closed = conn.execute("SELECT * FROM holds WHERE status IN ('resolved', 'skipped', 'moved') "
                           "ORDER BY resolved_at DESC, id DESC LIMIT ?",
                           (closed_limit,)).fetchall()
     if closed:
@@ -369,9 +374,20 @@ def release_stuck(conn: sqlite3.Connection, pairs: list[tuple[str, str]]) -> lis
 
 
 def blocks_fetch(conn: sqlite3.Connection, symbol: str, fy: str) -> bool:
-    """An open hold stops the fetch, except download_interrupted (retried automatically)."""
+    """An open hold stops the fetch, except download_interrupted (retried automatically);
+    so does a year the owner put on the Waiting tab."""
     h = open_hold(conn, symbol, fy)
-    return h is not None and h["reason"] != STUCK
+    if h is not None:
+        return h["reason"] != STUCK
+    return is_waiting(conn, symbol, fy)
+
+
+def is_waiting(conn: sqlite3.Connection, symbol: str, fy: str) -> bool:
+    """The owner set this company-year aside on the Waiting tab: nothing runs for it."""
+    return conn.execute(
+        "SELECT 1 FROM pipeline_status p JOIN companies c ON c.id = p.company_id "
+        "WHERE c.symbol = ? AND p.fiscal_year = ? AND p.stage = 'waiting'",
+        (symbol.upper(), fy)).fetchone() is not None
 
 
 def _classify_action(symbol: str, fy: str) -> str:
@@ -416,8 +432,8 @@ def check_and_extract(conn: sqlite3.Connection, symbol: str, fy: str, force: boo
     symbol = company["symbol"]
     status = db.get_stage(conn, company["id"], fy)
     folder = cfg.paths.data / symbol
-    if status and status["stage"] in ("on_hold", "skipped"):
-        return status["stage"]       # only the owner moves it: resume / skip
+    if status and status["stage"] in ("on_hold", "skipped", "waiting"):
+        return status["stage"]       # only the owner moves it: resume / skip / Waiting tab
     if status and status["stage"] not in ("downloaded", "pending", "needs_ocr") and \
             (folder / f"pages_{fy}.txt").exists() and not force:
         return status["stage"]
@@ -651,6 +667,8 @@ def new_report_file(conn: sqlite3.Connection, symbol: str, fy: str) -> str | Non
         return None
     status = db.get_stage(conn, company["id"], fy)
     stage = status["stage"] if status else None
+    if stage == "waiting":
+        return None          # set aside by the owner: picked up after moving it back
     if stage in (None, "pending", "not_filed"):
         return "added"
     if stage == "skipped":

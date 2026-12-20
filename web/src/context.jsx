@@ -45,10 +45,11 @@ export function AppProvider({ children }) {
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [refreshMeta]);
 
-  const toast = useCallback((kind, text) => {
+  // opts.action = { label, onClick }: a button in the toast (e.g. Undo); opts.ms = how long
+  const toast = useCallback((kind, text, opts = {}) => {
     const id = ++tid.current;
-    setToasts((t) => [...t, { id, kind, text }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 12000 : 5000);
+    setToasts((t) => [...t, { id, kind, text, action: opts.action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts.ms ?? (kind === "error" ? 12000 : 5000));
   }, []);
   const dismiss = (id) => setToasts((t) => t.filter((x) => x.id !== id));
 
@@ -94,6 +95,7 @@ export function AppProvider({ children }) {
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.kind}`} onClick={() => dismiss(t.id)}>
             <span>{t.kind === "error" ? "✕" : "✓"}</span> {t.text}
+            {t.action && <button className="toast-action" onClick={(e) => { e.stopPropagation(); dismiss(t.id); t.action.onClick(); }}>{t.action.label}</button>}
           </div>
         ))}
       </div>

@@ -5,7 +5,7 @@ import { growth, growthClass, num } from "../format";
 export const STAGE_COLORS = {
   imported: "green", extracted: "blue", queued_ai: "blue", ai_done: "blue", needs_ocr: "red",
   import_failed: "red", not_filed: "gray", downloaded: "orange", pending: "gray", on_hold: "red",
-  skipped: "gray",
+  skipped: "gray", waiting: "purple",
 };
 
 export const Badge = ({ color = "gray", children, title }) => (

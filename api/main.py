@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel  # noqa: E402
 
 from stocksectors import (cleanup, companies, db, download, extract, holds, importer,  # noqa: E402
-                          locks, manual, pipeline, proposals, purge, taxonomy, ui_data, validate)
+                          locks, manual, pipeline, proposals, purge, taxonomy, ui_data, validate, waiting)
 from stocksectors.config import get_config  # noqa: E402
 from stocksectors.errors import UserError  # noqa: E402
 from stocksectors.holds import HoldError  # noqa: E402
@@ -263,6 +263,7 @@ def meta(conn=Depends(get_read_conn)):
                   "pending_proposals": conn.execute(
                       "SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0],
                   "open_holds": ui_data.open_holds_count(conn),
+                  **waiting.counts(conn),
                   "stages": pipeline.STAGES, "vscode_instruction": pipeline.VSCODE_INSTRUCTION,
                   "queue_lines": _queue_lines(),
                   "share_move_points": cfg.alerts.share_move_points,
@@ -418,7 +419,8 @@ def company(company_id: int, conn=Depends(get_read_conn)):
         "notes": ui_data.company_notes(conn, company_id),
         "pipeline": ui_data.company_pipeline(conn, company_id),
         "holds": [dict(h) for h in holds.list_holds(conn, ["waiting_owner", "blocked", "retrying",
-                                                           "resolved", "skipped"], sym)],
+                                                           "resolved", "skipped", "moved"], sym)],
+        "waiting": [w for w in waiting.list_waiting(conn) if w["symbol"] == sym],
         "financials": fin, "files": _files(sym), "years": years,
         "proposals_waiting": int(conn.execute(
             "SELECT COUNT(*) FROM company_links WHERE company_id = ? AND proposal_id IS NOT NULL",
@@ -654,7 +656,7 @@ def proposal_bulk(body: BulkBody, conn=Depends(get_conn)):
 
 # ------------------------------------------------------------------ holds
 @app.get("/api/holds")
-def hold_list(status: str | None = None, conn=Depends(get_read_conn)):
+def hold_list(status: str | None = None, conn=Depends(get_conn)):   # hold_stuck() may write
     if not jobs.running("fetch"):   # a fetch stopped or crashed earlier: hold its leftovers
         stuck = holds.hold_stuck(conn, min_age_minutes=10)
         if stuck:
@@ -717,6 +719,91 @@ def hold_set_sectors(body: SectorsBody, conn=Depends(get_conn)):
     if r.status == "imported":
         jobs.mark_fixed(body.symbol, body.fy, "your own sectors imported")
     return {"ok": r.status == "imported", "message": r.summary()}
+
+
+# ------------------------------------------------------------------ waiting tab
+class MoveToWaiting(BaseModel):
+    reason: str = ""
+    expected_by: str | None = None
+    note: str = ""
+
+
+class BulkMoveToWaiting(MoveToWaiting):
+    ids: list[int]
+
+
+class WaitingNote(BaseModel):
+    note: str = ""
+
+
+class BulkWaitingNote(WaitingNote):
+    ids: list[int]
+
+
+class WaitingEdit(BaseModel):
+    reason: str | None = None
+    expected_by: str | None = None
+    note: str | None = None
+
+
+def _moved_to_waiting(rows) -> dict:
+    for w in rows:
+        jobs.mark_fixed(w["symbol"], w["fy"], f"moved to Waiting ({w['reason']})")
+    names = ", ".join(f"{w['symbol']} {w['fy']}" for w in rows)
+    return {"ok": True, "ids": [w["id"] for w in rows],
+            "message": f"{names} moved to Waiting"}
+
+
+def _moved_to_holds(rows) -> dict:
+    for h in rows:
+        jobs.mark_held_again(h["symbol"], h["fy"])
+    names = ", ".join(f"{h['symbol']} {h['fy']}" for h in rows)
+    return {"ok": True, "hold_ids": [h["id"] for h in rows],
+            "message": f"{names} moved back to Holds & uploads"}
+
+
+@app.get("/api/waiting")
+def waiting_list(status: str = "waiting", conn=Depends(get_read_conn)):
+    if status not in ("waiting", "moved_back", "removed"):
+        raise HTTPException(400, "status must be waiting, moved_back or removed")
+    return clean(waiting.list_waiting(conn, status))
+
+
+@app.post("/api/holds/move-to-waiting")
+def holds_to_waiting(body: BulkMoveToWaiting, conn=Depends(get_conn)):
+    rows = waiting.move_holds_to_waiting(conn, body.ids, body.reason, body.expected_by, body.note)
+    return _moved_to_waiting(rows)
+
+
+@app.post("/api/holds/{hold_id}/move-to-waiting")
+def hold_to_waiting(hold_id: int, body: MoveToWaiting, conn=Depends(get_conn)):
+    rows = waiting.move_holds_to_waiting(conn, [hold_id], body.reason, body.expected_by, body.note)
+    return _moved_to_waiting(rows)
+
+
+@app.post("/api/waiting/move-to-hold")
+def waitings_to_hold(body: BulkWaitingNote, conn=Depends(get_conn)):
+    return _moved_to_holds(waiting.move_waitings_to_hold(conn, body.ids, body.note))
+
+
+@app.post("/api/waiting/{waiting_id}/move-to-hold")
+def waiting_to_hold(waiting_id: int, body: WaitingNote, conn=Depends(get_conn)):
+    return _moved_to_holds(waiting.move_waitings_to_hold(conn, [waiting_id], body.note))
+
+
+@app.post("/api/waiting/{waiting_id}/remove")
+def waiting_remove(waiting_id: int, body: WaitingNote, conn=Depends(get_conn)):
+    waiting.remove(conn, waiting_id, body.note)
+    return {"ok": True, "message": "Removed from Waiting"}
+
+
+@app.patch("/api/waiting/{waiting_id}")
+def waiting_edit(waiting_id: int, body: WaitingEdit, conn=Depends(get_conn)):
+    fields = body.model_dump(exclude_unset=True)
+    w = waiting.edit(conn, waiting_id, reason=fields.get("reason"),
+                     expected_by=fields["expected_by"] if "expected_by" in fields else ...,
+                     note=fields.get("note"))
+    return {"ok": True, "message": f"{w['symbol']} {w['fy']} updated"}
 
 
 # ------------------------------------------------------------------ pipeline
@@ -1030,8 +1117,9 @@ def _fetch_work(body: FetchBody):
             recheck=body.recheck, log=job.log,   # never asks: NSE -> Screener -> hold, next company
             on_event=lambda e: _fetch_event(job, e), should_stop=lambda: job.stop_requested)
         parts = ", ".join(f"{k} {v}" for k, v in r.counts.items()) or "nothing to download"
-        held = f"; on hold: {', '.join(r.held)}" if r.held else ""
-        return ("Stopped. " if r.stopped else "") + parts + held
+        # the held items are kept as data; the UI lists the ones still on hold live
+        job.held = list(r.held)
+        return ("Stopped. " if r.stopped else "") + parts
     return work
 
 

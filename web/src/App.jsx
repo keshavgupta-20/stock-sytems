@@ -11,6 +11,7 @@ import Jobs from "./pages/Jobs";
 import Pipeline from "./pages/Pipeline";
 import SectorTree from "./pages/SectorTree";
 import Stocks from "./pages/Stocks";
+import Waiting from "./pages/Waiting";
 import Watchlist from "./pages/Watchlist";
 
 function Search() {
@@ -49,6 +50,7 @@ function Sidebar() {
   const nav = [
     ["/", "Dashboard"], ["/tree", "Sector tree"], ["/stocks", "All stocks"],
     ["/holds", "Holds & uploads", meta?.open_holds ? `${meta.open_holds}` : null],
+    ["/waiting", `Waiting (${meta?.waiting ?? "…"})`, meta?.waiting_overdue ? `${meta.waiting_overdue} overdue` : null],
     ["/approvals", `Approval queue (${meta?.pending_proposals ?? "…"})`],
     ["/pipeline", "Pipeline"], ["/jobs", "Downloads & jobs"], ["/watchlist", "Watchlist"],
   ];
@@ -106,6 +108,7 @@ export default function App() {
             <Route path="/pipeline" element={<Pipeline />} />
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/watchlist" element={<Watchlist />} />
+            <Route path="/waiting" element={<Waiting />} />
             <Route path="*" element={<div className="empty">Page not found. <Link to="/">Dashboard</Link></div>} />
           </Routes>
           </ErrorBoundary>

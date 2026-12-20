@@ -171,7 +171,12 @@ export default function JobLive({ jobId, onFinished, compact = false }) {
       )}
 
       {view.summary && !running && (
-        <div className={`alert ${view.status === "failed" ? "error" : view.failed.length ? "warn" : "ok"}`}>{view.summary}</div>
+        <div className={`alert ${view.status === "failed" ? "error" : view.failed.length ? "warn" : "ok"}`}>
+          {view.summary}
+          {/* live: only what is still on hold now (moved to Waiting, uploaded... drop out) */}
+          {view.failed.length > 0 && <>; on hold: {view.failed.map((f) => `${f.symbol} ${f.fy}`).join(", ")}</>}
+          {view.fixed.length > 0 && <span className="muted"> · {view.fixed.length} fixed since</span>}
+        </div>
       )}
 
       {!compact && view.list.length > 0 && (

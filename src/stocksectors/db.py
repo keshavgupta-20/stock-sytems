@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 UNCLASSIFIED = "Unclassified"
 OTHER = "Other Businesses"   # system bucket: tiny or unplaceable businesses, never shown in the tree
 SYSTEM_NODES = (UNCLASSIFIED, OTHER)
@@ -153,6 +153,21 @@ CREATE TABLE IF NOT EXISTS holds (
   resolved_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_holds_open ON holds(symbol, fy, status);
+
+-- company-years the owner set aside by hand until their report is out (Waiting tab)
+CREATE TABLE IF NOT EXISTS waiting (
+  id          INTEGER PRIMARY KEY,
+  symbol      TEXT NOT NULL,
+  fy          TEXT NOT NULL,
+  reason      TEXT NOT NULL,
+  expected_by TEXT,                         -- ISO date the owner expects the report
+  from_hold   TEXT,                         -- JSON copy of the hold it came from + prev_stage
+  status      TEXT NOT NULL DEFAULT 'waiting',   -- waiting | moved_back | removed
+  owner_note  TEXT,
+  created_at  TEXT NOT NULL,
+  closed_at   TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_waiting_open ON waiting(symbol, fy) WHERE status = 'waiting';
 
 CREATE INDEX IF NOT EXISTS ix_links_node ON company_links(node_id);
 CREATE INDEX IF NOT EXISTS ix_links_company ON company_links(company_id, fiscal_year);

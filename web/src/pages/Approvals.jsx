@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, fileUrl } from "../api";
 import HoldCard from "../components/HoldCard";
+import WaitingForm, { useMoveToWaiting } from "../components/WaitingForm";
 import { Badge, Card, ConfirmButton, ErrorBox, Loading, NodePicker, Tabs } from "../components/ui";
 import { useApp, useApi } from "../context";
 
@@ -120,16 +121,40 @@ export function HoldsPage() {
 
 function Holds() {
   const { data, error, loading } = useApi("/api/holds");
+  const [sel, setSel] = useState(new Set());
+  const [bulkForm, setBulkForm] = useState(false);
+  const moveToWaiting = useMoveToWaiting();
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data.length) return <div className="alert ok">✔ Nothing on hold</div>;
   const titles = { blocked: "Blocked (failed again after replacement)", waiting_owner: "Waiting for you", retrying: "Retrying" };
+  const live = new Set(data.map((h) => h.id));
+  const chosen = [...sel].filter((id) => live.has(id));
+  const pick = (id, on) => setSel((s) => { const n = new Set(s); on ? n.add(id) : n.delete(id); return n; });
   return (
     <div className="stack">
-      <div className="small muted">Each failed company-year waits here with the reason and the action needed. Other companies keep running.</div>
+      <div className="small muted">Each failed company-year waits here with the reason and the action needed. Other companies keep running.
+        A report that is simply not out yet (e.g. the year ends in December) can be set aside with <strong>Move to Waiting</strong>.</div>
+      {chosen.length > 0 && (
+        <div className="bulk-bar stack">
+          <div className="row gap">
+            <strong>{chosen.length} selected</strong>
+            <button onClick={() => setBulkForm(!bulkForm)}>Move to Waiting</button>
+            <button className="link" onClick={() => { setSel(new Set()); setBulkForm(false); }}>clear</button>
+          </div>
+          {bulkForm && (
+            <WaitingForm submitLabel={`Move ${chosen.length}`} onCancel={() => setBulkForm(false)}
+              onSubmit={async (form) => {
+                const names = data.filter((h) => chosen.includes(h.id)).map((h) => `${h.symbol} ${h.fy}`).join(", ");
+                if (await moveToWaiting(chosen, form, names)) { setSel(new Set()); setBulkForm(false); }
+              }} />
+          )}
+        </div>
+      )}
       {["blocked", "waiting_owner", "retrying"].map((s) => {
         const list = data.filter((h) => h.status === s);
-        return list.length ? <Card key={s} title={`${titles[s]} (${list.length})`}>{list.map((h) => <HoldCard key={h.id} h={h} />)}</Card> : null;
+        return list.length ? <Card key={s} title={`${titles[s]} (${list.length})`}>
+          {list.map((h) => <HoldCard key={h.id} h={h} selected={sel.has(h.id)} onSelect={(on) => pick(h.id, on)} />)}</Card> : null;
       })}
     </div>
   );

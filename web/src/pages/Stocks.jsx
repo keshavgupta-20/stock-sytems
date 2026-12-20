@@ -11,6 +11,7 @@ const STATUS = {
   classified: ["Classified", (r) => r.businesses > 0],
   unclassified: ["Not classified yet", (r) => r.businesses === 0],
   hold: ["On hold", (r) => r.on_hold],
+  waiting: ["Waiting", (r) => r.stage_new === "waiting" || r.stage_old === "waiting"],
   watch: ["Watchlist", (r) => r.watchlist],
   growing: ["Growing", (r) => r.growth_pct > 0],
   shrinking: ["Shrinking", (r) => r.growth_pct < 0],

@@ -11,8 +11,9 @@ from .config import get_config
 from .errors import UserError
 
 STAGES = ["pending", "downloaded", "not_filed", "extracted", "needs_ocr", "queued_ai",
-          "ai_done", "imported", "import_failed", "on_hold", "skipped"]
-OWNER_STAGES = {"on_hold", "skipped"}   # Module 11: only the owner moves these
+          "ai_done", "imported", "import_failed", "on_hold", "skipped", "waiting"]
+# only the owner moves these (Module 11 holds; Waiting tab)
+OWNER_STAGES = {"on_hold", "skipped", "waiting"}
 LATER_THAN_DOWNLOADED = {"extracted", "needs_ocr", "queued_ai", "ai_done", "imported",
                          "import_failed"}
 

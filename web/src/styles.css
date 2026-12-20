@@ -224,3 +224,9 @@ th.sortable { cursor: pointer; user-select: none; } th.sortable:hover { color: v
 button.danger:disabled { opacity: .45; cursor: not-allowed; }
 
 .stale-banner { background: #fff7e6; border: 1px solid #f0c36d; color: #8a5a00; border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; }
+
+.badge.purple { background: #f1e8fb; color: #6b3fa0; }
+.toast-action { margin-left: 10px; background: transparent; color: #93c5fd; border: 1px solid #93c5fd; padding: 1px 8px; font-size: 12px; }
+.waiting-form { border: 1px solid var(--border); border-radius: 6px; padding: 10px; background: var(--gray-bg); }
+.bulk-bar { position: sticky; top: 0; z-index: 5; background: #eef4ff; border: 1px solid #c7dafc; border-radius: 6px; padding: 8px 10px; }
+.overdue { color: #b42318; font-weight: 600; }

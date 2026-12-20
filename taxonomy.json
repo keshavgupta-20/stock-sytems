@@ -1,5 +1,5 @@
 {
-  "exported_at": "2026-12-19T20:50:12",
+  "exported_at": "2026-12-20T02:17:12",
   "nodes": [
     {
       "id": 213,
@@ -274,6 +274,15 @@
       "aliases": [
         "Aerospace Precision Components"
       ]
+    },
+    {
+      "id": 232,
+      "parent_id": 110,
+      "level": 3,
+      "name": "Defence Electronics",
+      "path": "Capital Goods > Aerospace and Defence Equipment > Defence Electronics",
+      "description": "Electronic systems, embedded computers, radars, sensors and avionics for defence and space",
+      "aliases": []
     },
     {
       "id": 196,
@@ -621,6 +630,15 @@
       "aliases": []
     },
     {
+      "id": 233,
+      "parent_id": 85,
+      "level": 3,
+      "name": "Chlor-Alkali",
+      "path": "Chemicals > Inorganic Chemicals > Chlor-Alkali",
+      "description": "Caustic soda, chlorine, hydrochloric acid and related products made by electrolysis of salt",
+      "aliases": []
+    },
+    {
       "id": 229,
       "parent_id": 85,
       "level": 3,
@@ -710,6 +728,24 @@
       "name": "Industrial Minerals",
       "path": "Chemicals > Specialty Chemicals > Industrial Minerals",
       "description": "Mined and micronised minerals such as kaolin, calcium carbonate, talc and silica used as fillers and extenders",
+      "aliases": []
+    },
+    {
+      "id": 234,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Lubricants and Specialty Oils",
+      "path": "Chemicals > Specialty Chemicals > Lubricants and Specialty Oils",
+      "description": "Automotive and industrial lubricants, transformer oils, white oils and other specialty oils",
+      "aliases": []
+    },
+    {
+      "id": 235,
+      "parent_id": 11,
+      "level": 3,
+      "name": "Polymers and Resins",
+      "path": "Chemicals > Specialty Chemicals > Polymers and Resins",
+      "description": "Synthetic rubbers, latexes, plastics resins and other polymers sold to manufacturers",
       "aliases": []
     },
     {
@@ -839,6 +875,15 @@
       "aliases": []
     },
     {
+      "id": 236,
+      "parent_id": 39,
+      "level": 3,
+      "name": "Soaps and Detergents",
+      "path": "Consumer Goods > Household Products > Soaps and Detergents",
+      "description": "Bathing and laundry soaps, detergents and soap noodles",
+      "aliases": []
+    },
+    {
       "id": 211,
       "parent_id": 38,
       "level": 2,
@@ -866,6 +911,15 @@
       "aliases": []
     },
     {
+      "id": 238,
+      "parent_id": 92,
+      "level": 3,
+      "name": "Non-Alcoholic Beverages",
+      "path": "Consumer Goods > Packaged Foods > Non-Alcoholic Beverages",
+      "description": "Juices, soft drinks, energy drinks and packaged water",
+      "aliases": []
+    },
+    {
       "id": 93,
       "parent_id": 92,
       "level": 3,
@@ -883,6 +937,69 @@
       "name": "Rice",
       "path": "Consumer Goods > Packaged Foods > Rice",
       "description": "Milled and branded rice, mainly basmati, sold in India and exported",
+      "aliases": []
+    },
+    {
+      "id": 239,
+      "parent_id": 92,
+      "level": 3,
+      "name": "Seafood",
+      "path": "Consumer Goods > Packaged Foods > Seafood",
+      "description": "Processed and frozen shrimp, fish and other seafood, mostly exported",
+      "aliases": []
+    },
+    {
+      "id": 237,
+      "parent_id": 92,
+      "level": 3,
+      "name": "Snacks and Namkeen",
+      "path": "Consumer Goods > Packaged Foods > Snacks and Namkeen",
+      "description": "Potato chips, namkeen, extruded snacks, biscuits and confectionery",
+      "aliases": []
+    },
+    {
+      "id": 240,
+      "parent_id": 38,
+      "level": 2,
+      "name": "Personal Care",
+      "path": "Consumer Goods > Personal Care",
+      "description": "Personal hygiene, beauty, grooming and over-the-counter health products sold to consumers",
+      "aliases": []
+    },
+    {
+      "id": 242,
+      "parent_id": 240,
+      "level": 3,
+      "name": "Hygiene Products",
+      "path": "Consumer Goods > Personal Care > Hygiene Products",
+      "description": "Sanitary napkins, diapers, wipes and other disposable hygiene products",
+      "aliases": []
+    },
+    {
+      "id": 241,
+      "parent_id": 240,
+      "level": 3,
+      "name": "OTC Health Products",
+      "path": "Consumer Goods > Personal Care > OTC Health Products",
+      "description": "Over-the-counter balms, pain relief, cold and digestive remedies sold as consumer brands",
+      "aliases": []
+    },
+    {
+      "id": 243,
+      "parent_id": 38,
+      "level": 2,
+      "name": "Sugar and Ethanol",
+      "path": "Consumer Goods > Sugar and Ethanol",
+      "description": "Sugar mills and the ethanol, molasses and power made alongside",
+      "aliases": []
+    },
+    {
+      "id": 244,
+      "parent_id": 243,
+      "level": 3,
+      "name": "Sugar",
+      "path": "Consumer Goods > Sugar and Ethanol > Sugar",
+      "description": "White and raw sugar made from sugar cane",
       "aliases": []
     },
     {
@@ -1178,6 +1295,15 @@
       "aliases": []
     },
     {
+      "id": 245,
+      "parent_id": 3,
+      "level": 3,
+      "name": "Data Centres",
+      "path": "Information Technology > IT Services > Data Centres",
+      "description": "Building and running data centres and renting rack space, power and cloud capacity to clients",
+      "aliases": []
+    },
+    {
       "id": 7,
       "parent_id": 3,
       "level": 3,
@@ -1331,6 +1457,24 @@
       "aliases": []
     },
     {
+      "id": 253,
+      "parent_id": 81,
+      "level": 3,
+      "name": "Long Steel Products",
+      "path": "Metals and Mining > Steel > Long Steel Products",
+      "description": "Making TMT bars, billets, wire rods and other long steel products",
+      "aliases": []
+    },
+    {
+      "id": 254,
+      "parent_id": 81,
+      "level": 3,
+      "name": "Steel Pipes and Tubes",
+      "path": "Metals and Mining > Steel > Steel Pipes and Tubes",
+      "description": "Making MS, galvanised and structural steel pipes and tubes",
+      "aliases": []
+    },
+    {
       "id": 82,
       "parent_id": 81,
       "level": 3,
@@ -1340,12 +1484,39 @@
       "aliases": []
     },
     {
+      "id": 255,
+      "parent_id": 81,
+      "level": 3,
+      "name": "Steelmaking Raw Materials",
+      "path": "Metals and Mining > Steel > Steelmaking Raw Materials",
+      "description": "Making sponge iron, pellets, metallurgical coke and similar inputs for steelmaking",
+      "aliases": []
+    },
+    {
       "id": 66,
       "parent_id": null,
       "level": 1,
       "name": "Oil and Gas",
       "path": "Oil and Gas",
       "description": "Exploration, production, refining and marketing of oil and natural gas, and services to that industry",
+      "aliases": []
+    },
+    {
+      "id": 246,
+      "parent_id": 66,
+      "level": 2,
+      "name": "Exploration and Production",
+      "path": "Oil and Gas > Exploration and Production",
+      "description": "Upstream exploration, development and production of crude oil and natural gas",
+      "aliases": []
+    },
+    {
+      "id": 247,
+      "parent_id": 246,
+      "level": 3,
+      "name": "Crude Oil and Natural Gas",
+      "path": "Oil and Gas > Exploration and Production > Crude Oil and Natural Gas",
+      "description": "Production and sale of crude oil and natural gas from owned or contracted fields",
       "aliases": []
     },
     {
@@ -1459,6 +1630,24 @@
       "aliases": []
     },
     {
+      "id": 249,
+      "parent_id": 125,
+      "level": 2,
+      "name": "Paper Manufacturing",
+      "path": "Paper and Packaging > Paper Manufacturing",
+      "description": "Making paper and paperboard from wood pulp, bagasse or waste paper",
+      "aliases": []
+    },
+    {
+      "id": 250,
+      "parent_id": 249,
+      "level": 3,
+      "name": "Paper and Paperboard",
+      "path": "Paper and Packaging > Paper Manufacturing > Paper and Paperboard",
+      "description": "Writing and printing paper, copier paper and paperboard",
+      "aliases": []
+    },
+    {
       "id": 206,
       "parent_id": 125,
       "level": 2,
@@ -1474,6 +1663,15 @@
       "name": "Glass Containers",
       "path": "Paper and Packaging > Rigid Packaging > Glass Containers",
       "description": "Glass bottles and jars for beverages, food, pharma and cosmetics",
+      "aliases": []
+    },
+    {
+      "id": 248,
+      "parent_id": 206,
+      "level": 3,
+      "name": "Plastic Containers and Closures",
+      "path": "Paper and Packaging > Rigid Packaging > Plastic Containers and Closures",
+      "description": "PET preforms, plastic bottles, jars, crown caps and closures",
       "aliases": []
     },
     {
@@ -1727,6 +1925,15 @@
       "aliases": []
     },
     {
+      "id": 251,
+      "parent_id": 147,
+      "level": 3,
+      "name": "Agri Commodity Trading",
+      "path": "Trading and Distribution > Commodity Trading > Agri Commodity Trading",
+      "description": "Trading of grains, pulses, oilseeds, edible oils and other farm commodities",
+      "aliases": []
+    },
+    {
       "id": 148,
       "parent_id": 147,
       "level": 3,
@@ -1742,6 +1949,15 @@
       "name": "Coal Trading",
       "path": "Trading and Distribution > Commodity Trading > Coal Trading",
       "description": "Importing, procuring and supplying thermal and coking coal to power plants and industry",
+      "aliases": []
+    },
+    {
+      "id": 256,
+      "parent_id": 147,
+      "level": 3,
+      "name": "Minerals and Ores Trading",
+      "path": "Trading and Distribution > Commodity Trading > Minerals and Ores Trading",
+      "description": "Buying and selling iron ore, manganese ore and other mineral ores",
       "aliases": []
     },
     {
@@ -1961,6 +2177,15 @@
       "aliases": []
     },
     {
+      "id": 252,
+      "parent_id": 154,
+      "level": 3,
+      "name": "Wind Power",
+      "path": "Utilities > Renewable Power > Wind Power",
+      "description": "Wind farms selling power to utilities and industry",
+      "aliases": []
+    },
+    {
       "id": 156,
       "parent_id": 47,
       "level": 2,
@@ -1997,58 +2222,5 @@
       "aliases": []
     }
   ],
-  "pending_proposals": [
-    {
-      "proposal_id": 234,
-      "path": "Paper and Packaging > Rigid Packaging > Plastic Containers and Closures"
-    },
-    {
-      "proposal_id": 235,
-      "path": "Utilities > Renewable Power > Wind Power"
-    },
-    {
-      "proposal_id": 236,
-      "path": "Consumer Goods > Personal Care"
-    },
-    {
-      "proposal_id": 237,
-      "path": "Consumer Goods > Personal Care > OTC Health Products"
-    },
-    {
-      "proposal_id": 238,
-      "path": "Consumer Goods > Personal Care > Hygiene Products"
-    },
-    {
-      "proposal_id": 239,
-      "path": "Consumer Goods > Packaged Foods > Non-Alcoholic Beverages"
-    },
-    {
-      "proposal_id": 240,
-      "path": "Information Technology > IT Services > Data Centres"
-    },
-    {
-      "proposal_id": 241,
-      "path": "Paper and Packaging > Paper Manufacturing"
-    },
-    {
-      "proposal_id": 242,
-      "path": "Paper and Packaging > Paper Manufacturing > Paper and Paperboard"
-    },
-    {
-      "proposal_id": 243,
-      "path": "Chemicals > Inorganic Chemicals > Chlor-Alkali"
-    },
-    {
-      "proposal_id": 244,
-      "path": "Consumer Goods > Household Products > Soaps and Detergents"
-    },
-    {
-      "proposal_id": 245,
-      "path": "Consumer Goods > Sugar and Ethanol"
-    },
-    {
-      "proposal_id": 246,
-      "path": "Consumer Goods > Sugar and Ethanol > Sugar"
-    }
-  ]
+  "pending_proposals": []
 }

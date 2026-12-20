@@ -700,3 +700,14 @@ def test_excluded_symbol_is_never_loaded_or_fetched(conn, cfg):
     download.fetch_reports(conn, {"BBB"}, nse=nse, sleep=lambda s: None, log=logs.append)
     assert nse.s.api_calls == 0 and any("exclude_symbols" in m and "BBB" in m for m in logs)
     assert conn.execute("SELECT COUNT(*) FROM holds WHERE symbol = 'BBB'").fetchone()[0] == 0
+
+
+def test_imported_year_without_pages_file_is_left_alone(conn, cfg):
+    """A year imported from the owner's own data (set-sectors) has no pages_<FY>.txt;
+    a bulk extract must not re-check its report and put it back on hold."""
+    cid = add_company(conn, "INDOFARM", "Indo Farm Equipment Limited")
+    make_report(report_path(cfg), pages=20)        # would fail pages_too_few
+    db.set_stage(conn, cid, "FY26", "imported")
+    assert holds.check_and_extract(conn, "INDOFARM", "FY26") == "imported"
+    assert conn.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+    assert db.get_stage(conn, cid, "FY26")["stage"] == "imported"

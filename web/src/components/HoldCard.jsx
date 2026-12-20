@@ -5,19 +5,22 @@ import { useApp } from "../context";
 import { datetime } from "../format";
 import { Badge, ConfirmButton } from "./ui";
 import UploadReport from "./UploadReport";
+import WaitingForm, { useMoveToWaiting } from "./WaitingForm";
 
-const COLORS = { waiting_owner: "orange", blocked: "red", retrying: "blue", resolved: "green", skipped: "gray" };
+const COLORS = { waiting_owner: "orange", blocked: "red", retrying: "blue", resolved: "green", skipped: "gray", moved: "purple" };
 
 // One failed company-year with the actions that fix it.
-export default function HoldCard({ h, showCompany = true }) {
+// selected / onSelect: a checkbox for bulk actions (Holds & uploads page)
+export default function HoldCard({ h, showCompany = true, selected, onSelect }) {
   const { run } = useApp();
+  const moveToWaiting = useMoveToWaiting();
   const navigate = useNavigate();
   const [note, setNote] = useState(h.owner_note || "");
   // the stock page: by id when the hold row carries it, otherwise by symbol (stock page holds)
   const stock = (q = "") => (h.company_id ? `/company/${h.company_id}` : `/company/by-symbol/${h.symbol}`) + q;
   // a failed download / damaged PDF: the upload box is open at once
   const [panel, setPanel] = useState(["download", "validate", "extract"].includes(h.step)
-    && ["waiting_owner", "blocked"].includes(h.status) ? "upload" : null);   // upload | sectors
+    && ["waiting_owner", "blocked"].includes(h.status) ? "upload" : null);   // upload | sectors | waiting
   const [json, setJson] = useState("");
   const open = ["waiting_owner", "blocked", "retrying"].includes(h.status);
   const retrying = h.status === "retrying";
@@ -38,6 +41,7 @@ export default function HoldCard({ h, showCompany = true }) {
     <div className={`card hold ${h.status}`}>
       <div className="row between">
         <div>
+          {onSelect && open && <input type="checkbox" checked={!!selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`select ${h.symbol} ${h.fy}`} />}{" "}
           {showCompany && <Link to={stock()}><strong>{h.symbol}</strong></Link>}{" "}
           <strong>{h.fy}</strong> · step <strong>{h.step}</strong> · attempt {h.attempt} · <code>{h.reason}</code>
         </div>
@@ -63,7 +67,13 @@ export default function HoldCard({ h, showCompany = true }) {
               onConfirm={() => run(() => api("/api/holds/resume", { method: "POST", body: body({ force: true }) }))}>Force</ConfirmButton>
             <ConfirmButton title="Leave this company-year out"
               onConfirm={() => run(() => api("/api/holds/skip", { method: "POST", body: body() }))}>Skip</ConfirmButton>
+            <button className={panel === "waiting" ? "active" : ""} title="Set it aside until the report is out (nothing runs for it meanwhile)"
+              onClick={() => setPanel(panel === "waiting" ? null : "waiting")}>Move to Waiting</button>
           </div>
+          {panel === "waiting" && (
+            <WaitingForm onCancel={() => setPanel(null)}
+              onSubmit={async (form) => { if (await moveToWaiting([h.id], form, `${h.symbol} ${h.fy}`)) setPanel(null); }} />
+          )}
           {panel === "upload" && <UploadReport symbol={h.symbol} fy={h.fy} />}
           {panel === "sectors" && (
             <div className="stack">

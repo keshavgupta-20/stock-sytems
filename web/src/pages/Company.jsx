@@ -258,6 +258,12 @@ function YearStatus({ d }) {
             </div>
             {p?.message && <div className="small muted clamp" title={p.message}>{p.message}</div>}
             {p?.report_deleted_at && <div className="small muted">report deleted {date(p.report_deleted_at)}</div>}
+            {(d.waiting || []).filter((w) => w.fy === fy).map((w) => (
+              <div key={w.id} className="small muted">
+                {fy}: waiting: {w.reason}{w.expected_by ? ` (expected by ${date(w.expected_by)})` : ""}
+                {w.overdue && <span className="overdue"> · overdue</span>} · <Link to="/waiting">Waiting tab</Link>
+              </div>
+            ))}
           </div>
         );
       })}

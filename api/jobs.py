@@ -50,6 +50,7 @@ class Job:
     events: list[dict] = field(default_factory=list)
     items: dict[str, dict] = field(default_factory=dict)   # "SYM FY" -> latest state
     progress: dict = field(default_factory=dict)
+    held: list[str] = field(default_factory=list)    # "SYM FY" on hold when the run ended
     question: dict | None = None
     stop_requested: bool = False
     first_seq: int = 1                                      # seq of events[0]
@@ -150,6 +151,11 @@ class Job:
                "stop_requested": self.stop_requested, "event_count": event_count,
                "first_seq": first_seq, "dropped_events": dropped,
                "failed_items": [v for v in items if v["state"] in FAILED_STATES],
+               # live, not frozen in the summary text: what is still on hold right now
+               "on_hold_now": [f"{v['symbol']} {v['fy']}" for v in items
+                               if v["state"] in FAILED_STATES],
+               "fixed_later": sum(1 for v in items if v["state"] == "fixed"
+                                  and f"{v['symbol']} {v['fy']}" in self.held),
                "fixed_items": [v for v in items if v["state"] == "fixed"]}
         if with_events:
             out["events"] = events
@@ -203,6 +209,20 @@ class JobManager:
                 item = job.items.get(key)
             if item and item["state"] in FAILED_STATES:
                 job.emit("fixed", symbol=symbol.upper(), fy=fy, how=how)
+                n += 1
+        return n
+
+    def mark_held_again(self, symbol: str, fy: str, how: str = "moved back from Waiting") -> int:
+        """Mirror of mark_fixed for a stock moved back from Waiting: every job that shows it
+        as fixed by a move to Waiting lists it as on hold again. Returns jobs touched."""
+        key = f"{symbol.upper()} {fy}"
+        n = 0
+        for job in self._all():
+            with job._cond:
+                item = job.items.get(key)
+            if item and item["state"] == "fixed" and \
+                    str(item.get("how", "")).startswith("moved to Waiting"):
+                job.emit("on_hold", symbol=symbol.upper(), fy=fy, detail=how)
                 n += 1
         return n
 
