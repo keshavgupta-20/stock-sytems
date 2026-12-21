@@ -19,9 +19,17 @@ export default function SectorTree() {
   // the stocks of every leaf, in one request (not one per opened leaf)
   const { data: leafRows } = useApi("/api/tree/companies");
   const [showEmpty, setShowEmpty] = useState(false);
-  // nodes without revenue in either year are hidden unless asked for (they stay on stock pages)
-  const nodes = useMemo(() => (data?.nodes || null) && (showEmpty ? data.nodes
-    : data.nodes.filter((n) => !n.empty || n.node_id === selected)), [data, showEmpty, selected]);
+  const [creating, setCreating] = useState(false);
+  // nodes without revenue in either year are hidden unless asked for (they stay on stock
+  // pages); the selected node and its parents always show (e.g. a node just created)
+  const nodes = useMemo(() => {
+    if (!data?.nodes) return null;
+    if (showEmpty) return data.nodes;
+    const all = new Map(data.nodes.map((n) => [n.node_id, n]));
+    const keep = new Set();
+    for (let cur = all.get(selected); cur; cur = all.get(cur.parent_id)) keep.add(cur.node_id);
+    return data.nodes.filter((n) => !n.empty || keep.has(n.node_id));
+  }, [data, showEmpty, selected]);
   const hiddenEmpty = (data?.nodes || []).filter((n) => n.empty && !n.system).length;
   // opened nodes survive leaving the tree and coming back (S7)
   const [expanded, setExpanded] = useState(() => {
@@ -91,7 +99,12 @@ export default function SectorTree() {
 
   if (loading && !nodes) return <Loading />;
   if (error) return <ErrorBox error={error} />;
-  if (!roots.length) return <Empty hint="python cli.py import --all">The sector tree is empty. Approve proposals to create the first sectors.</Empty>;
+  if (!roots.length) return (
+    <div className="stack">
+      <Empty hint="python cli.py import --all">The sector tree is empty. Approve proposals to create the first sectors, or create one here.</Empty>
+      <NewNodeForm parent={null} onCreated={(id) => setParams({ node: String(id) })} />
+    </div>
+  );
 
   const sel = selected ? byId.get(selected) : null;
   const isOpen = (id) => (search ? search.visible.has(id) : expanded.has(id));
@@ -109,6 +122,7 @@ export default function SectorTree() {
           <div className="row gap small">
             <button onClick={() => setExpanded(new Set(nodes.map((n) => n.node_id)))}>Expand all</button>
             <button onClick={() => setExpanded(new Set())}>Collapse</button>
+            <button className="primary" onClick={() => setCreating((c) => !c)}>{creating ? "Close" : "+ New sector"}</button>
             {hiddenEmpty > 0 && (
               <label className="row gap small" title="Nodes whose companies have no revenue figure in either year">
                 <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
@@ -117,6 +131,8 @@ export default function SectorTree() {
             )}
           </div>
         </div>
+        {creating && <NewNodeForm parent={null} onSelectExisting={(id) => { setCreating(false); jump(byId.get(id) || { node_id: id }); }}
+          onCreated={(id) => { setCreating(false); select(id); }} onCancel={() => setCreating(false)} />}
         <TreeSearch query={query} setQuery={setQuery} search={search} onPick={jump} />
         <div className="tree">
           <div className="tree-row tree-head">
@@ -368,7 +384,80 @@ function NodeDetail({ node, byId, kidsMap, onSelect }) {
         )}
       </Card>
 
+      {!node.system && node.level < MAX_LEVEL && (
+        <details className="card" key={`add-${node.node_id}`}>
+          <summary><strong>+ Add a {LEVEL_NAMES[node.level + 1]?.toLowerCase() || "sub-sector"} under {node.name}</strong></summary>
+          <NewNodeForm parent={node} onCreated={onSelect} onSelectExisting={onSelect} />
+        </details>
+      )}
       {!node.system && <NodeEdit node={node} run={run} onSelect={onSelect} />}
+    </div>
+  );
+}
+
+// The tree has exactly 3 levels (config.yaml taxonomy.max_depth); the server refuses deeper.
+const MAX_LEVEL = 3;
+const LEVEL_NAMES = { 1: "Sector", 2: "Industry", 3: "Sub-industry" };
+
+// Create a sector (parent null) or a node under `parent`. While typing, existing nodes with
+// a similar name at that level are shown: reuse one instead of making a near-duplicate.
+function NewNodeForm({ parent, onCreated, onSelectExisting, onCancel }) {
+  const { run } = useApp();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [aliases, setAliases] = useState("");
+  const [similar, setSimilar] = useState(null);
+  const parentId = parent?.node_id ?? null;
+  const level = parent ? parent.level + 1 : 1;
+
+  useEffect(() => {
+    const q = name.trim();
+    const t = setTimeout(() => {
+      const qs = new URLSearchParams({ name: q });
+      if (parentId != null) qs.set("parent_id", String(parentId));
+      api(`/api/nodes/similar?${qs}`).then(setSimilar).catch(() => setSimilar(null));
+    }, q ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [name, parentId]);
+
+  const close = similar?.matches?.filter((m) => m.score >= 70) || [];
+  const exact = close.find((m) => m.score === 100);
+  const create = async () => {
+    const r = await run(() => api("/api/nodes", { method: "POST", body: {
+      parent_id: parentId, name: name.trim(), description: description.trim() || null,
+      aliases: aliases.split(",").map((a) => a.trim()).filter(Boolean) } }));
+    if (r?.node_id) { setName(""); setDescription(""); setAliases(""); onCreated?.(r.node_id); }
+  };
+
+  if (similar?.refused) return <div className="alert info small pad">{similar.refused}</div>;
+  return (
+    <div className="card stack pad">
+      <strong>{parent ? `New ${LEVEL_NAMES[level].toLowerCase()} under ${parent.path || parent.name}` : "New sector"}</strong>
+      <div className="small muted">
+        Level {level} of {MAX_LEVEL} ({LEVEL_NAMES[level]}). Use a generic name many companies would share,
+        in Title Case and plural (“Tractors”, “Hotels and Resorts”), without company or brand names.
+      </div>
+      <input autoFocus placeholder={`${LEVEL_NAMES[level]} name`} value={name} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && name.trim() && !exact) create(); }} />
+      <input placeholder="One-line description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
+      <input placeholder="Other names, comma separated (optional)" value={aliases} onChange={(e) => setAliases(e.target.value)} />
+      {close.length > 0 && (
+        <div className="alert info small">
+          {exact ? "This name already exists at this level:" : "Similar nodes already exist at this level; reuse one if it fits:"}
+          <ul>{close.map((m) => (
+            <li key={m.node_id}>
+              {m.path} <span className="muted">({m.score}%)</span>{" "}
+              {onSelectExisting && <button className="link small" onClick={() => onSelectExisting(m.node_id)}>open</button>}
+            </li>
+          ))}</ul>
+        </div>
+      )}
+      <div className="row gap">
+        <button className="primary" disabled={!name.trim()} onClick={create}>
+          Create {LEVEL_NAMES[level].toLowerCase()}
+        </button>
+        {onCancel && <button onClick={onCancel}>Cancel</button>}
+      </div>
     </div>
   );
 }

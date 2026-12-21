@@ -158,6 +158,20 @@ def cmd_export_taxonomy(args) -> int:
     return 0
 
 
+def cmd_add_node(args) -> int:
+    """Create a sector (no --parent) or a node under --parent (node id)."""
+    conn = _conn()
+    try:
+        node_id = taxonomy.create_node(conn, args.parent, args.name, args.description,
+                                       args.alias or [])
+    except taxonomy.TreeError as e:
+        print(f"ERROR: {e}")
+        return 1
+    print(f"Created node #{node_id}: {' > '.join(db.node_path(conn, node_id))}")
+    taxonomy.export_taxonomy(conn)
+    return 0
+
+
 def cmd_queue(args) -> int:
     conn = _conn()
     cmd_export_taxonomy(args)
@@ -699,6 +713,12 @@ def build_parser() -> argparse.ArgumentParser:
     add("extract", cmd_extract, "extract pages for downloaded reports").add_argument(
         "--force", action="store_true")
     add("export-taxonomy", cmd_export_taxonomy, "write taxonomy.json", common=False)
+    sp = add("add-node", cmd_add_node, "create a sector, or a sub-sector with --parent",
+             common=False)
+    sp.add_argument("name")
+    sp.add_argument("--parent", type=int, help="parent node id (none: a new sector)")
+    sp.add_argument("--description")
+    sp.add_argument("--alias", action="append", help="another name (repeatable)")
     add("queue", cmd_queue, "export taxonomy and fill queue.txt for the AI step")
     sp = add("import", cmd_import, "import businesses_<FY>.json files")
     sp.add_argument("--all", action="store_true")

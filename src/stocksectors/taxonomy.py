@@ -111,6 +111,57 @@ def add_alias(conn: sqlite3.Connection, node_id: int, alias: str) -> None:
                      (node_id, alias.strip()))
 
 
+def new_node_level(conn: sqlite3.Connection, parent_id: int | None) -> int:
+    """Level a new node under parent_id would get (1 = sector); refuses the system nodes
+    and anything below the last level (taxonomy.max_depth, Sector > Industry > Sub-industry)."""
+    if parent_id is None:
+        return 1
+    parent = _node(conn, parent_id)
+    max_depth = int(get_config().taxonomy.max_depth)
+    if parent["level"] >= max_depth:
+        raise TreeError(f"'{parent['name']}' is at level {parent['level']}, the last level of the "
+                        f"tree (Sector > Industry > Sub-industry): nothing can be added below it.")
+    return parent["level"] + 1
+
+
+def create_node(conn: sqlite3.Connection, parent_id: int | None, name: str,
+                description: str | None = None, aliases: list[str] | tuple = ()) -> int:
+    """Create a sector (parent_id None) or a sub-sector by hand; returns the new node id.
+
+    Refused: an empty name, a system name, a node below the last level, a name that already
+    exists under the same parent (also a retired one: the name stays reserved), and a name a
+    pending proposal already suggests there (approve the proposal instead: that also places
+    the businesses waiting for it)."""
+    name = " ".join((name or "").split())
+    if not name:
+        raise TreeError("Name is empty.")
+    if db.norm(name) in {db.norm(s) for s in db.SYSTEM_NODES}:
+        raise TreeError(f"'{name}' is the name of a system node.")
+    level = new_node_level(conn, parent_id)
+    for r in conn.execute("SELECT id, name, status FROM taxonomy_nodes WHERE parent_id IS ?",
+                          (parent_id,)):
+        if db.norm(r["name"]) == db.norm(name):
+            if r["status"] == "approved":
+                raise TreeError(f"'{r['name']}' already exists there (node #{r['id']}).")
+            raise TreeError(f"A retired node named '{r['name']}' (#{r['id']}) exists there; "
+                            "choose another name.")
+    for p in conn.execute("SELECT id, proposed_name FROM proposals WHERE status = 'pending' "
+                          "AND parent_node_id IS ? AND parent_proposal_id IS NULL", (parent_id,)):
+        if db.norm(p["proposed_name"]) == db.norm(name):
+            raise TreeError(f"Pending proposal #{p['id']} already suggests '{p['proposed_name']}' "
+                            "there: approve it on the Approvals page instead (that also places "
+                            "the businesses waiting for it).")
+    description = " ".join((description or "").split()) or None
+    with conn:
+        node_id = conn.execute("INSERT INTO taxonomy_nodes (parent_id, name, level, description, "
+                               "created_at) VALUES (?,?,?,?,?)",
+                               (parent_id, name, level, description, db.now())).lastrowid
+        for alias in aliases or ():
+            if alias and alias.strip():
+                add_alias(conn, node_id, " ".join(alias.split()))
+    return node_id
+
+
 def rename_node(conn: sqlite3.Connection, node_id: int, new_name: str) -> None:
     """Rename a node; the old name becomes an alias."""
     node = _node(conn, node_id)

@@ -123,6 +123,10 @@ Pages: Dashboard (sector growth, pipeline per year), **Sector tree**, **All stoc
   `data/<SYMBOL>/annual_report_<FY>.pdf` (the year is read from the PDF, e.g. "2025-26" or
   "31 March 2026", when not given). Every page is read before it is accepted, the old file is
   kept as `.bak`, pages are extracted at once and an open hold is resumed.
+- **Create sectors and sub-sectors** (Sector tree): *+ New sector* at the top, or open a
+  node and *Add an industry / sub-industry under it* (3 levels at most). Similar existing
+  names are shown while you type, so you can reuse one instead of making a near-duplicate.
+  CLI: `python cli.py add-node "Tractors" --parent <node id>`.
 - **Edit businesses JSON** (stock page › Businesses JSON): table or raw JSON; *Validate* runs
   the importer's own checks (schema + tree paths); *Save & import* keeps the old file as
   `.json.bak` and imports (a classify hold is resumed).

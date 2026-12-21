@@ -446,6 +446,39 @@ class TargetBody(BaseModel):
     target_id: int
 
 
+class NodeCreateBody(BaseModel):
+    parent_id: int | None = None      # None = a new sector
+    name: str
+    description: str | None = None
+    aliases: list[str] = []
+
+
+@app.get("/api/nodes/similar")
+def node_similar(name: str, parent_id: int | None = None, conn=Depends(get_read_conn)):
+    """Existing nodes at the level a new node would get, closest names first (reuse before
+    create). Also gives that level, or why nothing can be added there."""
+    try:
+        level = taxonomy.new_node_level(conn, parent_id)
+    except TreeError as e:
+        return {"level": None, "refused": str(e), "matches": []}
+    matches = taxonomy.closest_matches(conn, name, level, 5) if name.strip() else []
+    return {"level": level, "refused": None, "matches": matches}
+
+
+@app.post("/api/nodes")
+def node_create(body: NodeCreateBody, conn=Depends(get_conn)):
+    """Create a sector or sub-sector by hand. taxonomy.json is written again, so the next
+    classification run can use the new node."""
+    node_id = taxonomy.create_node(conn, body.parent_id, body.name, body.description, body.aliases)
+    path = " > ".join(db.node_path(conn, node_id))
+    log.info("tree: node #%s created: %s", node_id, path)
+    try:
+        taxonomy.export_taxonomy(conn)
+    except Exception:
+        log.exception("tree: taxonomy.json not rewritten after creating node #%s", node_id)
+    return {"ok": True, "message": f"Created {path}", "node_id": node_id}
+
+
 @app.post("/api/nodes/{node_id}/rename")
 def node_rename(node_id: int, body: NameBody, conn=Depends(get_conn)):
     taxonomy.rename_node(conn, node_id, body.name)
