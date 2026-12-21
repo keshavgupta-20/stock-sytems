@@ -1,0 +1,17 @@
+#cloud-config
+# OCR worker ${vm_id}: system packages and the service account only.
+# The application is installed by deploy/azure/linux/install_worker.sh.
+package_update: true
+package_upgrade: true
+packages: [tesseract-ocr, tesseract-ocr-eng, python3, python3-venv, python3-pip, git, jq]
+users:
+  - default
+  - name: stockocr
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /var/lib/stockocr
+runcmd:
+  - mkdir -p /opt/stocksectors /etc/stocksectors /var/tmp/stocksectors-ocr
+  - chown stockocr:stockocr /var/tmp/stocksectors-ocr
+  - chmod 0750 /var/tmp/stocksectors-ocr
+  - echo "OCR_WORKER_ID=${vm_id}" > /etc/stocksectors/vm-id.env

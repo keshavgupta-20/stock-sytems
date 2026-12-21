@@ -46,7 +46,25 @@ DEFAULTS: dict[str, Any] = {
     "upload": {"max_files": 10, "max_mb": 150},   # reports added by hand in the web UI
     # scanned pages are read with Tesseract (tessdata "" = find the usual install folder)
     "ocr": {"enabled": True, "tessdata": "", "language": "eng", "dpi": 400, "workers": 4,
-            "pictures": True, "picture_min_share": 0.1},
+            "pictures": True, "picture_min_share": 0.1,
+            # local = Tesseract on this machine (laptop, tests); azure = Ubuntu OCR workers
+            # through Service Bus + Blob Storage (the database VM never runs Tesseract)
+            "backend": "local",
+            "remote": {"task_batch_pages": 3, "max_concurrent_tasks_per_vm": 2,
+                       "task_wait_timeout_seconds": 1800, "result_poll_interval_seconds": 2,
+                       "max_application_attempts": 5, "lock_renewal_enabled": True,
+                       "profile_version": "1", "republish_after_seconds": 7200,
+                       "heartbeat_stale_seconds": 180}},
+    # Azure endpoints and names only: authentication is the VM's managed identity, never a key
+    "azure": {"enabled": False, "storage_account_url": "", "reports_container": "annual-reports",
+              "ocr_results_container": "ocr-results", "backup_container": "processing-backups",
+              "service_bus_namespace": "", "ocr_tasks_queue": "ocr-tasks",
+              "ocr_results_queue": "ocr-results",
+              "emulator_dir": "",    # a folder: Blob + Service Bus emulated on disk (dev/pilot)
+              # single = one machine does everything; database = SQLite + API VM (no queue
+              # traffic); leader = OCR leader VM (queues + Blob, task state via the
+              # database VM's internal API)
+              "role": "single", "database_api_url": "", "leader_ips": ""},
 }
 
 

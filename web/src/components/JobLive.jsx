@@ -10,6 +10,7 @@ const ITEM_STATE = {
   downloading: ["blue", "downloading…"], working: ["blue", "working…"], downloaded: ["green", "downloaded"],
   done_item: ["green", "done"], not_filed: ["gray", "not on NSE"], failed: ["red", "FAILED → on hold"],
   on_hold: ["red", "on hold"], error: ["red", "error"], needs_confirmation: ["orange", "needs confirmation"], fixed: ["green", "fixed ✓"],
+  ocr_waiting: ["orange", "waiting for OCR workers"],   // remote OCR: not a failure, finishes by itself
 };
 const FAILED = new Set(["failed", "on_hold", "error"]);
 

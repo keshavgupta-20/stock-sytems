@@ -1146,16 +1146,17 @@ def add_pages(symbol: str, fy: str, pages: list[int]) -> list[int]:
     have = pages_included(out_file)
     wanted = sorted(set(pages) - have)
     cached = _ocr_cached(symbol, fy)
+    if ocr.available():   # scanned pages not in the cache: read them now (local or remote OCR)
+        need = [n - 1 for n, page, _ in _all_pages(symbol, fy)
+                if n in wanted and n not in cached and ocr.needs_ocr(page.get_text("text"))]
+        if need:
+            paths = report_parts(get_config().paths.data / symbol.upper(), fy)
+            for g, page_ocr in ocr.read_now(paths, need, (symbol.upper(), fy)).items():
+                cached[g + 1] = page_ocr
     blocks = []
     for n, page, label in _all_pages(symbol, fy):
         if n in wanted:
             text = page_text_for_ai(page)
-            if n not in cached and ocr.needs_ocr(page.get_text("text")) and ocr.available():
-                tp = page.get_textpage_ocr(language=get_config().ocr.language,   # read it now
-                                           dpi=int(get_config().ocr.dpi), full=True,
-                                           tessdata=ocr.tessdata_dir())
-                cached[n] = ocr.OcrPage(page.get_text("text", textpage=tp),
-                                        page_text_for_ai(page, tp))
             if n in cached:
                 text = cached[n].ai or cached[n].plain
                 label = f"{label}, {cached[n].mark}" if label else cached[n].mark
@@ -1174,10 +1175,17 @@ def add_pages(symbol: str, fy: str, pages: list[int]) -> list[int]:
 
 
 # ------------------------------------------------------------------ main entry
-def extract_company(conn: sqlite3.Connection, symbol: str, fy: str, force: bool = False) -> str:
+REPROCESS_STAGES = ("downloaded", "pending", "needs_ocr", "ocr_pending", "ocr_processing")
+
+
+def extract_company(conn: sqlite3.Connection, symbol: str, fy: str, force: bool = False,
+                    ctx=None) -> str:
     """Write data/<SYMBOL>/pages_<FY>.txt and set the stage; returns the new stage.
 
-    Raises ExtractError when the company or report is missing.
+    Raises ExtractError when the company or report is missing, and (remote OCR)
+    ocr.OcrPending while pictures or scanned pages are still being read: the pages file
+    is written only once every OCR result it needs is merged. ``ctx``: a
+    report_context.ReportContext with the native text already read.
     """
     cfg = get_config()
     company = db.company_by_symbol(conn, symbol)
@@ -1186,8 +1194,7 @@ def extract_company(conn: sqlite3.Connection, symbol: str, fy: str, force: bool 
     status = db.get_stage(conn, company["id"], fy)
     folder = cfg.paths.data / company["symbol"]
     out = folder / f"pages_{fy}.txt"
-    if status and status["stage"] not in ("downloaded", "pending", "needs_ocr") and \
-            out.exists() and not force:
+    if status and status["stage"] not in REPROCESS_STAGES and out.exists() and not force:
         return status["stage"]
     paths = report_parts(folder, fy)
     if not paths:
@@ -1199,14 +1206,19 @@ def extract_company(conn: sqlite3.Connection, symbol: str, fy: str, force: bool 
     report_path = cfg.rel(paths[0])
     damaged = (f"{symbol} {fy}: the PDF is damaged or incomplete (download cut off?). "
                f"Re-download: python cli.py fetch --symbols {symbol} --recheck")
+    from . import ocr
     try:
-        plain, ai_texts, labels = read_pages(paths)
-        from . import ocr
+        if ctx is not None and ctx.matches(paths):
+            plain, ai_texts, labels = ctx.native_pages()
+        else:
+            plain, ai_texts, labels = read_pages(paths)
         if ocr.enabled():   # scanned pages and pictures: OCR text (cached in ocr_<FY>.json)
             done = ocr.fill(paths, plain, ai_texts, cache=ocr.cache_file(company["symbol"], fy),
-                            pictures=True)
+                            pictures=True, report=(company["symbol"], fy))
             for i, page in done.items():
                 labels[i] = f"{labels[i]}, {page.mark}" if labels[i] else page.mark
+    except ocr.OcrPending:   # remote OCR not finished: the caller records the waiting stage
+        raise
     except Exception as e:  # PyMuPDF raises various errors on broken files
         db.set_stage(conn, company["id"], fy, "downloaded", damaged, report_path)
         raise ExtractError(f"{damaged} ({e})") from e

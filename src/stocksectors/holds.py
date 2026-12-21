@@ -436,21 +436,28 @@ def check_and_extract(conn: sqlite3.Connection, symbol: str, fy: str, force: boo
         return status["stage"]       # only the owner moves it: resume / skip / Waiting tab
     if status and status["stage"] == "imported" and not force:
         return "imported"            # done; may have no pages file (owner's own sectors)
-    if status and status["stage"] not in ("downloaded", "pending", "needs_ocr") and \
+    if status and status["stage"] not in extract.REPROCESS_STAGES and \
             (folder / f"pages_{fy}.txt").exists() and not force:
         return status["stage"]
     paths = extract.report_parts(folder, fy)
     if not paths:  # same message and behaviour as the extractor
         return extract.extract_company(conn, symbol, fy, force=True)
-    if not force_checks:
-        result = validate.validate_report(conn, symbol, fy, paths)
-        if not result.ok:
-            first = result.failures[0]
-            hold(conn, symbol, fy, "validate", first.code,
-                 f"{cfg.rel(paths[0])}: {result.detail()}", _replace_action(symbol, fy))
-            return "on_hold"
+    from . import ocr
+    from .report_context import ReportContext
+    ctx = ReportContext(symbol, fy, paths)   # native text read once for both steps
     try:
-        stage = extract.extract_company(conn, symbol, fy, force=True)
+        if not force_checks:
+            # full-page OCR (scanned / badly encoded pages) is merged before the checks run
+            result = validate.validate_report(conn, symbol, fy, paths, ctx=ctx)
+            if not result.ok:
+                first = result.failures[0]
+                hold(conn, symbol, fy, "validate", first.code,
+                     f"{cfg.rel(paths[0])}: {result.detail()}", _replace_action(symbol, fy))
+                return "on_hold"
+        # picture OCR is only planned for reports that passed the checks
+        stage = extract.extract_company(conn, symbol, fy, force=True, ctx=ctx)
+    except ocr.OcrPending as e:
+        return _ocr_waiting(conn, company["id"], symbol, fy, e, cfg.rel(paths[0]))
     except extract.ExtractError as e:
         hold(conn, symbol, fy, "extract", "extract_failed", str(e), _replace_action(symbol, fy))
         return "on_hold"
@@ -464,6 +471,83 @@ def check_and_extract(conn: sqlite3.Connection, symbol: str, fy: str, force: boo
             return "on_hold"
     resolve(conn, symbol, fy, "continued past failed checks (--force)" if force_checks else None)
     return stage
+
+
+OCR_WAIT_STAGES = ("ocr_pending", "ocr_processing")
+
+
+def _ocr_waiting(conn: sqlite3.Connection, company_id: int, symbol: str, fy: str,
+                 e: Exception, report_path: str | None) -> str:
+    """Remote OCR of the report is not finished: a machine stage, not an owner hold.
+    The report is picked up again by drain_ocr_pending (extract job, API startup)."""
+    stage = getattr(e, "stage", "ocr_pending")
+    db.set_stage(conn, company_id, fy, stage, f"Waiting for OCR workers: {e}", report_path)
+    return stage
+
+
+def ocr_waiting_reports(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    """(symbol, fy, stage) of every report waiting for remote OCR."""
+    return [(r["symbol"], r["fiscal_year"], r["stage"]) for r in conn.execute(
+        "SELECT c.symbol, p.fiscal_year, p.stage FROM pipeline_status p JOIN companies c "
+        "ON c.id = p.company_id WHERE p.stage IN (?, ?) ORDER BY c.symbol, p.fiscal_year",
+        OCR_WAIT_STAGES)]
+
+
+def _forced_by_owner(conn: sqlite3.Connection, symbol: str, fy: str) -> bool:
+    """The report waits for OCR after the owner resumed it past failed checks."""
+    h = open_hold(conn, symbol, fy)
+    return bool(h is not None and h["status"] == "retrying"
+                and "forced by owner" in (h["owner_note"] or ""))
+
+
+def drain_ocr_pending(conn: sqlite3.Connection, on_item=None, should_stop=None,
+                      max_seconds: float | None = None) -> list[tuple[str, str, str]]:
+    """Finish every report waiting for remote OCR whose OCR tasks are all done (or failed
+    for good), until none is left, ``should_stop()`` or ``max_seconds``. Survives restarts:
+    the state is in pipeline_status and ocr_tasks, not in memory. Returns
+    [(symbol, fy, new stage)]."""
+    import time
+    from . import ocr
+    if not ocr.remote():
+        return []
+    from .azure_cloud import coordinator
+    coord = coordinator.get()
+    poll = float(get_config().ocr.remote.result_poll_interval_seconds)
+    start = time.monotonic()
+    out = []
+    while True:
+        coord.pump()
+        waiting = ocr_waiting_reports(conn)
+        if not waiting:
+            return out
+        progressed = False
+        for symbol, fy, _stage in waiting:
+            if should_stop and should_stop():
+                return out
+            company = db.company_by_symbol(conn, symbol)
+            if company is None or not coord.report_ready(company["id"], fy):
+                continue
+            from . import locks
+            with locks.symbol_lock(symbol), ocr.remote_wait(0):
+                try:
+                    stage = check_and_extract(conn, symbol, fy,
+                                              force_checks=_forced_by_owner(conn, symbol, fy))
+                except extract.ExtractError as e:
+                    hold(conn, symbol, fy, "extract", "extract_failed", str(e),
+                         _replace_action(symbol, fy))
+                    stage = "on_hold"
+            if stage in OCR_WAIT_STAGES:
+                continue          # picture OCR was planned after the checks passed
+            progressed = True
+            out.append((symbol, fy, stage))
+            if on_item:
+                on_item(symbol, fy, stage)
+        if should_stop and should_stop():
+            return out
+        if max_seconds is not None and time.monotonic() - start >= max_seconds:
+            return out
+        if not progressed:
+            time.sleep(poll)
 
 
 OCR_REASONS = ("needs_ocr", "no_financials", "wrong_report", "pages_too_few", "pdf_corrupt")
@@ -491,6 +575,10 @@ def recheck_with_ocr(conn: sqlite3.Connection, symbols: set[str] | None = None,
             continue
         try:
             result = validate.validate_report(conn, symbol, fy, paths)
+        except ocr.OcrPending:            # remote OCR still reading: the hold stays for now
+            if on_item:
+                on_item(symbol, fy, "ocr_pending")
+            continue
         except Exception as e:            # unreadable file: the hold stays as it is
             import logging
             logging.getLogger(__name__).warning("OCR re-check %s %s failed: %s", symbol, fy, e)

@@ -1,0 +1,7 @@
+# Windows coordinator VM (ocr.backend: azure): install on top of requirements.txt
+#   pip install -r requirements.txt -r requirements-azure.txt
+# Versions tested with the offline adapter smoke test (2026-12-21). Upgrade deliberately,
+# after running the test suite and a one-worker smoke test.
+azure-identity==1.27.1
+azure-storage-blob==12.31.1
+azure-servicebus==7.15.0

@@ -1,0 +1,17 @@
+#cloud-config
+# Database VM ${vm_id}: SQLite + API + report files. System packages and the service
+# account only; deploy/azure/linux/install_database.sh mounts the data disk and installs
+# the application.
+package_update: true
+package_upgrade: true
+packages: [python3, python3-venv, python3-pip, python3-dev, build-essential, git, jq, sqlite3,
+           tesseract-ocr, tesseract-ocr-eng]
+users:
+  - default
+  - name: stocksectors
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /var/lib/stocksectors
+runcmd:
+  - mkdir -p /opt/stocksectors /etc/stocksectors
+  - echo "VM_ID=${vm_id}" > /etc/stocksectors/vm-id.env

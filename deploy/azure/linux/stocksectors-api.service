@@ -1,0 +1,31 @@
+[Unit]
+Description=Stock Sectors API (FastAPI + SQLite; database VM)
+Wants=network-online.target
+After=network-online.target srv-stocksectors.mount
+RequiresMountsFor=/srv/stocksectors
+
+[Service]
+Type=simple
+User=stocksectors
+Group=stocksectors
+EnvironmentFile=/etc/stocksectors/database.env
+WorkingDirectory=/srv/stocksectors/app
+# the private IP only (never 0.0.0.0); the NSG allows the leader VM alone on this port
+ExecStart=/srv/stocksectors/venv/bin/python -m uvicorn api.main:app --host ${STOCKSECTORS_API_HOST} --port ${STOCKSECTORS_API_PORT}
+KillSignal=SIGINT
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/stocksectors
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

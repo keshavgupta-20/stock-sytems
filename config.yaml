@@ -63,6 +63,31 @@ ocr:                           # scanned pages: read with Tesseract OCR before t
   workers: 4                   #   pages read in parallel
   pictures: true               #   also read text inside pictures on text pages (charts, tables as images)
   picture_min_share: 0.1       #   only pages whose pictures cover at least 10% of the page
+  backend: local               #   local = Tesseract here (laptop); azure = Ubuntu OCR workers
+                               #   (database VM; it never runs Tesseract). docs/azure/
+  remote:                      #   azure backend only
+    task_batch_pages: 3        #     pages per OCR task (one PDF part, one mode)
+    max_concurrent_tasks_per_vm: 2   # documentation of the worker setting (OCR_WORKER_CONCURRENCY)
+    task_wait_timeout_seconds: 1800  # longest a single fill() waits; extract jobs do not wait
+    result_poll_interval_seconds: 2
+    max_application_attempts: 5      # rejected results before a task is given up
+    lock_renewal_enabled: true
+    profile_version: "1"       #     bump when OCR output changes: cached OCR is read again
+    republish_after_seconds: 7200    # a task silent this long is published again
+    heartbeat_stale_seconds: 180     # a worker silent this long shows as unhealthy
+azure:                         # names and endpoints only; auth = the VM's managed identity
+  enabled: false               #   true on the Azure VMs (with ocr.backend: azure)
+  storage_account_url: ""      #   https://<account>.blob.core.windows.net (terraform output)
+  reports_container: annual-reports
+  ocr_results_container: ocr-results
+  backup_container: processing-backups
+  service_bus_namespace: ""    #   <namespace>.servicebus.windows.net (terraform output)
+  ocr_tasks_queue: ocr-tasks
+  ocr_results_queue: ocr-results
+  emulator_dir: ""             #   a folder: Blob + Service Bus emulated on disk (local pilot)
+  role: single                 #   single | database (SQLite + API VM) | leader (OCR leader VM)
+  database_api_url: ""         #   leader only: http://<database VM private IP>:8000
+  leader_ips: ""               #   database only: leader IPs allowed on /internal (comma separated)
 holds:
   pause_all: false             # true = stop the whole run at the first hold
   hold_on_unreconciled: true   # business revenues not adding up to the total -> classify hold

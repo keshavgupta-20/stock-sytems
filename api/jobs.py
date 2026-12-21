@@ -9,10 +9,18 @@ A fetch that keeps failing asks the owner (download.py's ``ask``): the question 
 an ``ask`` event, the worker thread waits for POST /api/jobs/{id}/answer, and the answer
 (retry / hold / stop) goes back to the downloader. With no answer within
 ASK_TIMEOUT_SECONDS the item is put on hold, like ``fetch --no-ask``.
+
+Runs and their events are also written to SQLite (processing_runs,
+processing_run_events) by one background writer thread, so the history survives an API
+restart: on startup, runs still marked running are marked ``interrupted`` (never "done")
+and recent runs are loaded back for the UI. Remote OCR progress is not tracked here:
+ocr_tasks and pipeline_status are its source of truth.
 """
 from __future__ import annotations
 
 import itertools
+import json
+import queue
 import threading
 import time
 import traceback
@@ -37,6 +45,129 @@ class JobConflict(RuntimeError):
     """A job of that kind is already running (the API answers 409)."""
 
 
+PROGRESS_SAVE_SECONDS = 2.0
+
+
+class RunStore:
+    """Writes runs and events to SQLite from one daemon thread (never blocks a job, and
+    never deadlocks against a job thread's own open write transaction). A write that
+    fails is logged and dropped: the live job never fails because of its history."""
+
+    def __init__(self) -> None:
+        self._q: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._start_lock = threading.Lock()
+
+    @staticmethod
+    def _db():
+        return db.connect(get_config().db_path, check_same_thread=False)
+
+    def create(self, kind: str, title: str, params: dict) -> int | None:
+        """Insert the run now (its id is the job id); None if the database refuses."""
+        try:
+            conn = self._db()
+            try:
+                now = datetime.now().isoformat(timespec="seconds")
+                cur = conn.execute(
+                    "INSERT INTO processing_runs (kind, title, status, params_json, started_at, "
+                    "updated_at) VALUES (?, ?, 'running', ?, ?, ?)",
+                    (kind, title, json.dumps(params, default=str), now, now))
+                conn.commit()
+                return cur.lastrowid
+            finally:
+                conn.close()
+        except Exception as e:
+            log.warning("run history: could not record a new %s run: %s", kind, e)
+            return None
+
+    def put(self, op: tuple, path: str | None = None) -> None:
+        """Queue a write for ``path`` (the job's own database, fixed when the job started)."""
+        with self._start_lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._writer, name="run-store",
+                                                daemon=True)
+                self._thread.start()
+        self._q.put((path or str(get_config().db_path), op))
+
+    def flush(self, timeout: float = 10.0) -> None:
+        """Wait until everything queued so far is written (tests, shutdown)."""
+        done = threading.Event()
+        self.put(("flush", done))
+        done.wait(timeout)
+
+    def _writer(self) -> None:
+        while True:
+            items = [self._q.get()]
+            while len(items) < 500:
+                try:
+                    items.append(self._q.get_nowait())
+                except queue.Empty:
+                    break
+            by_db: dict[str, list] = {}
+            flushes = []
+            for path, op in items:
+                if op[0] == "flush":
+                    flushes.append(op[1])
+                else:
+                    by_db.setdefault(path, []).append(op)
+            for path, writes in by_db.items():
+                try:
+                    conn = db.connect(path, check_same_thread=False)
+                    try:
+                        for op in writes:
+                            if op[0] == "event":
+                                conn.execute("INSERT OR IGNORE INTO processing_run_events "
+                                             "(run_id, seq, type, ts, event_json) VALUES "
+                                             "(?, ?, ?, ?, ?)", op[1:])
+                            elif op[0] == "run":
+                                run_id, cols = op[1], op[2]
+                                conn.execute(f"UPDATE processing_runs SET "
+                                             f"{', '.join(f'{k} = ?' for k in cols)} WHERE id = ?",
+                                             (*cols.values(), run_id))
+                        conn.commit()
+                    finally:
+                        conn.close()
+                except Exception as e:
+                    log.warning("run history: %d writes lost: %s", len(writes), e)
+            for ev in flushes:
+                ev.set()
+
+    # ---------------------------------------------------------------- restart
+    def recover(self, keep: int) -> list[dict]:
+        """Mark runs left 'running' by the last process as interrupted; return the last
+        ``keep`` runs with their events (oldest first) to show again."""
+        conn = self._db()
+        try:
+            now = datetime.now().isoformat(timespec="seconds")
+            conn.execute("UPDATE processing_runs SET status = 'interrupted', finished_at = ?, "
+                         "updated_at = ?, summary = COALESCE(summary || ' ', '') || "
+                         "'(interrupted: the API stopped while it ran; work that was "
+                         "waiting for OCR resumes by itself)' WHERE status = 'running'",
+                         (now, now))
+            conn.commit()
+            runs = [dict(r) for r in conn.execute(
+                "SELECT * FROM processing_runs ORDER BY id DESC LIMIT ?", (keep,))]
+            for r in runs:
+                r["events"] = [json.loads(e["event_json"]) for e in conn.execute(
+                    "SELECT event_json FROM (SELECT seq, event_json FROM processing_run_events "
+                    "WHERE run_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
+                    (r["id"], MAX_EVENTS))]
+            return list(reversed(runs))
+        finally:
+            conn.close()
+
+    def max_id(self) -> int:
+        conn = self._db()
+        try:
+            return int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM processing_runs")
+                       .fetchone()[0])
+        finally:
+            conn.close()
+
+
+store = RunStore()
+
+
 @dataclass
 class Job:
     id: int
@@ -56,11 +187,22 @@ class Job:
     first_seq: int = 1                                      # seq of events[0]
     dropped: dict[str, int] = field(default_factory=dict)   # type -> events dropped (cap)
     finished_mono: float | None = None
+    run_id: int | None = None          # processing_runs.id (None: history not recorded)
+    db_path: str | None = None         # the database the job's history goes to
     _answer: str | None = None
     _seq: int = 0
+    _saved_mono: float = 0.0
     _cond: threading.Condition = field(default_factory=threading.Condition)
 
     # ---------------------------------------------------------------- events
+    def _track(self, ev: dict) -> None:
+        if "symbol" in ev and ev.get("fy"):
+            key = f"{ev['symbol']} {ev['fy']}"
+            self.items[key] = {"symbol": ev["symbol"], "fy": ev["fy"], "state": ev["type"],
+                               **{k: v for k, v in ev.items()
+                                  if k not in ("symbol", "fy", "seq", "type", "ts")},
+                               "ts": ev["ts"]}
+
     def emit(self, type_: str, **data: Any) -> None:
         with self._cond:
             self._seq += 1
@@ -75,12 +217,27 @@ class Job:
                 del self.events[:cut]
                 self.first_seq = self.events[0]["seq"]
             _log_event(self, ev)
-            if "symbol" in data and "fy" in data and data.get("fy"):
-                key = f"{data['symbol']} {data['fy']}"
-                self.items[key] = {"symbol": data["symbol"], "fy": data["fy"], "state": type_,
-                                   **{k: v for k, v in data.items()
-                                      if k not in ("symbol", "fy")}, "ts": ev["ts"]}
+            self._track(ev)
             self._cond.notify_all()
+        self._persist(ev)
+
+    def _persist(self, ev: dict | None = None, final: bool = False) -> None:
+        if self.run_id is None:
+            return
+        if ev is not None:
+            store.put(("event", self.run_id, ev["seq"], ev["type"], ev["ts"],
+                       json.dumps(ev, default=str)), self.db_path)
+        now = time.monotonic()
+        if final or now - self._saved_mono >= PROGRESS_SAVE_SECONDS:
+            self._saved_mono = now
+            cols = {"status": self.status, "progress_json": json.dumps(self.progress, default=str),
+                    "summary": self.summary,
+                    "updated_at": datetime.now().isoformat(timespec="seconds")}
+            if final:
+                cols["finished_at"] = self.finished_at
+                if self.status == "failed":
+                    cols["last_error"] = self.summary
+            store.put(("run", self.run_id, cols), self.db_path)
 
     def log(self, text: str) -> None:
         self.emit("log", text=str(text))
@@ -251,15 +408,58 @@ class JobManager:
     def list(self) -> list[dict]:
         return [j.public() for j in sorted(self._all(), key=lambda j: -j.id)[:30]]
 
+    def recover(self) -> int:
+        """API startup: runs the last process left running become 'interrupted'; recent
+        runs are shown again. Returns how many were interrupted."""
+        global _ids
+        try:
+            runs = store.recover(KEEP_FINISHED)
+            top = store.max_id()
+        except Exception as e:
+            log.warning("run history not loaded: %s", e)
+            return 0
+        interrupted = 0
+        with self._lock:
+            for r in runs:
+                if r["id"] in self.jobs:
+                    continue
+                job = Job(r["id"], r["kind"], r["title"], json.loads(r["params_json"] or "{}"),
+                          status=r["status"], started_at=r["started_at"],
+                          finished_at=r["finished_at"], summary=r["summary"],
+                          progress=json.loads(r["progress_json"] or "{}"),
+                          finished_mono=time.monotonic(), run_id=r["id"],
+                          db_path=str(get_config().db_path))
+                for ev in r["events"]:
+                    job.events.append(ev)
+                    job._track(ev)
+                if job.events:
+                    job._seq = job.events[-1]["seq"]
+                    job.first_seq = job.events[0]["seq"]
+                if r["status"] == "interrupted":
+                    interrupted += 1
+                self.jobs[job.id] = job
+            nxt = max([top, *self.jobs.keys()]) + 1
+            _ids = itertools.count(nxt)
+        return interrupted
+
     def start(self, kind: str, title: str, params: dict,
               work: Callable[[Job, Any], str], exclusive: bool = True) -> Job:
         """Run work(job, conn) -> summary in a thread. exclusive: one job of this kind."""
+        global _ids
         with self._lock:
             if exclusive and self.running(kind):
                 raise JobConflict(f"A {kind} job is already running (job "
                                    f"#{self.running(kind)[0].id}). Wait for it or stop it.")
             self.prune()
-            job = Job(next(_ids), kind, title, params)
+            run_id = store.create(kind, title, params)
+            job_id = next(_ids)
+            if run_id is not None and run_id not in self.jobs and run_id >= job_id:
+                job_id = run_id            # same number in the UI and in the history
+            while job_id in self.jobs:
+                job_id += 1
+            _ids = itertools.count(job_id + 1)
+            job = Job(job_id, kind, title, params, run_id=run_id,
+                      db_path=str(get_config().db_path))
             self.jobs[job.id] = job
 
         def run() -> None:
@@ -279,6 +479,7 @@ class JobManager:
                 job.finished_at = datetime.now().isoformat(timespec="seconds")
                 job.finished_mono = time.monotonic()
                 job.emit("finished", status=job.status, summary=job.summary)
+                job._persist(final=True)
 
         threading.Thread(target=run, name=f"job-{job.id}-{kind}", daemon=True).start()
         return job

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { Card, ConfirmButton, Empty, ErrorBox, Growth, Loading } from "../components/ui";
+import OcrStatus from "../components/OcrStatus";
 import { useApp, useApi } from "../context";
 import { datetime, num } from "../format";
 
@@ -58,6 +59,7 @@ export default function Dashboard() {
           )}
         </Card>
       </div>
+      <OcrStatus compact />
       <Card title="Pipeline" actions={<Link to="/pipeline" className="small">Open pipeline →</Link>}>
         <table className="table compact">
           <thead><tr><th>Stage</th>{[newer, older].map((y) => <th key={y} className="num">{y}</th>)}</tr></thead>

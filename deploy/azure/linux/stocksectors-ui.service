@@ -1,0 +1,29 @@
+[Unit]
+Description=Stock Sectors web UI gateway (Express on 127.0.0.1:3000; API on the database VM)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=stocksectors
+Group=stocksectors
+EnvironmentFile=/etc/stocksectors/leader.env
+WorkingDirectory=/opt/stocksectors/app
+# API_URL is set, so server/index.js proxies to the database VM and starts no backend;
+# HOST stays 127.0.0.1 (index.js refuses anything else): reach it through an SSH tunnel
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+RestartSec=10
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

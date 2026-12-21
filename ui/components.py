@@ -13,7 +13,8 @@ from ui.state import q
 
 STAGE_COLORS = {"imported": "green", "extracted": "blue", "queued_ai": "blue", "ai_done": "blue",
                 "needs_ocr": "red", "import_failed": "red", "not_filed": "gray",
-                "downloaded": "orange", "pending": "gray", "on_hold": "red", "skipped": "gray"}
+                "downloaded": "orange", "pending": "gray", "on_hold": "red", "skipped": "gray",
+                "ocr_pending": "orange", "ocr_processing": "blue"}
 
 
 def node_picker(conn, key: str, level: int | None = None, label: str = "Node",

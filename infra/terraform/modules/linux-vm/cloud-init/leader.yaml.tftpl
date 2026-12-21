@@ -1,0 +1,15 @@
+#cloud-config
+# Leader VM ${vm_id}: web UI gateway (Node.js) + OCR leader (Python). System packages and
+# the service account only; deploy/azure/linux/install_leader.sh installs the application.
+package_update: true
+package_upgrade: true
+packages: [python3, python3-venv, python3-pip, git, jq, nodejs, npm]
+users:
+  - default
+  - name: stocksectors
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /var/lib/stocksectors
+runcmd:
+  - mkdir -p /opt/stocksectors /etc/stocksectors
+  - echo "OCR_LEADER_ID=${vm_id}" > /etc/stocksectors/vm-id.env

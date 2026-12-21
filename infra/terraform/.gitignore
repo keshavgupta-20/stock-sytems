@@ -1,0 +1,27 @@
+# Terraform: never commit state, plans, variable values or provider caches.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.plan
+plan.json
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+backend.hcl
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+# keys
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+# keep the provider lock file
+!.terraform.lock.hcl

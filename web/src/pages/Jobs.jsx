@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { idParam } from "../format";
 import JobLive from "../components/JobLive";
+import OcrStatus from "../components/OcrStatus";
 import { Badge, Card } from "../components/ui";
 import { useApp, useApi } from "../context";
 import { datetime } from "../format";
@@ -59,14 +60,16 @@ export default function Jobs() {
             <button onClick={() => start("/api/jobs/import", {})}>Import all new JSON</button>
           </div>
         </Card>
+        <OcrStatus />
         <Card title="Recent jobs">
-          {!list?.length ? <div className="muted pad">No jobs yet in this session.</div> : (
+          {!list?.length ? <div className="muted pad">No jobs yet.</div> : (
             <div className="job-list">
               {list.map((j) => (
                 <button key={j.id} className={`job-item ${current === j.id ? "sel" : ""}`} onClick={() => setParams({ job: String(j.id) })}>
                   <div className="row between">
                     <span>#{j.id} {j.title}</span>
-                    <Badge color={{ running: "blue", done: "green", failed: "red", stopped: "orange" }[j.status]}>{j.status}</Badge>
+                    <Badge color={{ running: "blue", done: "green", failed: "red", stopped: "orange", interrupted: "orange" }[j.status]}
+                      title={j.status === "interrupted" ? "The API stopped while this ran; work waiting for OCR resumes by itself" : undefined}>{j.status}</Badge>
                   </div>
                   <div className="small muted">
                     {datetime(j.started_at)}

@@ -109,12 +109,16 @@ WHY_LABEL = {"downloaded": "", "added": " [your file]", "replaced": " [your new 
 
 
 def cmd_extract(args) -> int:
+    import contextlib
+    from stocksectors import ocr
     conn = _conn()
     targets = _extract_targets(conn, args)
     counts: dict[str, int] = {}
+    # remote OCR: submit every report's OCR first (no waiting), then finish them below
     for i, (sym, fy, why) in enumerate(targets, 1):
         try:
-            stage = holds.extract_one(conn, sym, fy, why, force=args.force)
+            with ocr.remote_wait(0) if ocr.remote() else contextlib.nullcontext():
+                stage = holds.extract_one(conn, sym, fy, why, force=args.force)
             row = db.get_stage(conn, db.company_by_symbol(conn, sym)["id"], fy)
             print(f"[{i}/{len(targets)}] {sym} {fy}{WHY_LABEL.get(why, '')}: {stage} "
                   f"({row['message'] or ''})")
@@ -129,6 +133,15 @@ def cmd_extract(args) -> int:
         if stage == "on_hold" and holds.pause_all():
             print("Stopping at the first hold (holds.pause_all is true).")
             break
+    if ocr.remote() and holds.ocr_waiting_reports(conn):
+        print(f"Waiting for the OCR workers ({len(holds.ocr_waiting_reports(conn))} reports); "
+              "Ctrl+C leaves them waiting (python cli.py ocr drain finishes them later)")
+        try:
+            for sym, fy, stage in holds.drain_ocr_pending(conn):
+                print(f"  {sym} {fy}: {stage}")
+                counts[stage] = counts.get(stage, 0) + 1
+        except KeyboardInterrupt:
+            print("Stopped; the rest stay ocr_pending.")
     print(f"Extracted {len(targets)} symbol-years: " +
           (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing to do "
            "(run python cli.py fetch first, or put a report in data/<SYMBOL>/"
@@ -605,6 +618,61 @@ def cmd_vacuum(args) -> int:
     return 0
 
 
+def cmd_ocr(args) -> int:
+    """Remote OCR (ocr.backend: azure): status, finish waiting reports, retry failures."""
+    import json as _json
+    from stocksectors import ocr
+    if not ocr.remote():
+        print("OCR backend is local (Tesseract on this machine): "
+              + ("available" if ocr.available() else ocr.unavailable_reason()))
+        return 0
+    if not ocr.available():
+        print(f"ERROR: {ocr.unavailable_reason()}")
+        return 1
+    from stocksectors.azure_cloud import coordinator
+    coord = coordinator.get()
+    conn = _conn()
+    if args.action == "drain":
+        for sym, fy, stage in holds.drain_ocr_pending(
+                conn, max_seconds=args.max_seconds,
+                on_item=lambda s, f, st: print(f"  {s} {f}: {st}")):
+            pass
+    elif args.action == "retry-failed":
+        cid = None
+        if args.symbol:
+            company = db.company_by_symbol(conn, args.symbol)
+            if company is None:
+                print(f"ERROR: {args.symbol} not found")
+                return 1
+            cid = company["id"]
+        print(f"{coord.retry_failed(cid, args.fy)} failed task(s) sent again")
+        coord.pump()
+    coord.pump()
+    s = coord.status()
+    if args.json:
+        print(_json.dumps(s, indent=2, default=str))
+        return 0
+    t = s["tasks"]
+    print(f"OCR tasks: {t['pending'] + t['published']} queued, "
+          f"{t['processing'] + t['retrying']} being read, {t['completed']} done, "
+          f"{t['dead_letter']} failed, {t['cancelled']} cancelled")
+    print(f"Pages: {s['pages_completed']} of {s['pages_planned']} read; avg "
+          f"{s['avg_seconds_per_page'] or '-'} s/page; oldest queued "
+          f"{s['oldest_pending_seconds'] or '-'} s")
+    for w in s["workers"]:
+        print(f"  worker {w.get('worker_id')}: {'ok' if w['healthy'] else 'STALE'} "
+              f"(seen {w['age_seconds']} s ago, {w.get('in_flight', '?')} in flight, "
+              f"build {w.get('build')})")
+    if not s["workers"]:
+        print("  no worker heartbeat yet")
+    print(f"Reports waiting for OCR: {len(s['reports_waiting'])}")
+    for f in s["failed"][:10]:
+        print(f"  FAILED {f['symbol']} {f['fiscal_year']} task {f['task_id'][:8]}: {f['last_error']}")
+    if s["last_error"]:
+        print(f"Last error: {s['last_error']}")
+    return 0
+
+
 # ------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Stock sector classifier",
@@ -702,6 +770,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-record", action="store_true",
                     help="do not write the one-line record to logs/purge.log")
     add("vacuum", cmd_vacuum, "compact the database file", common=False)
+    sp = add("ocr", cmd_ocr, "remote OCR workers: status / drain / retry-failed", common=False)
+    sp.add_argument("action", nargs="?", default="status",
+                    choices=["status", "drain", "retry-failed"])
+    sp.add_argument("--symbol")
+    sp.add_argument("--fy")
+    sp.add_argument("--max-seconds", type=float, help="drain: give up after this long")
+    sp.add_argument("--json", action="store_true")
     sp = add("ui", cmd_ui, "start the web UI (React + Express + FastAPI)", common=False)
     sp.add_argument("--port", type=int, default=3000)
     sp.add_argument("--build", action="store_true", help="rebuild the React app first")

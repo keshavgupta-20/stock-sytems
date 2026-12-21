@@ -130,7 +130,8 @@ Pages: Dashboard (sector growth, pipeline per year), **Sector tree**, **All stoc
   result live. A failed stock shows the moment it fails, with an **Upload PDF** button next
   to it (the run goes on and the stock is on hold). A report NSE can't deliver is taken
   through Screener ("4.2 MB from Screener"); the run never stops to ask you.
-  Jobs live in the API process: restarting `cli.py ui` forgets the job list (not the data).
+  Jobs are recorded in the database: after a restart the list is still there, and a job that
+  was running when the process stopped is shown as *interrupted* (start it again).
 
 To try the UI with fictional demo data:
 
@@ -139,6 +140,14 @@ python scripts/seed_demo.py
 # Windows (PowerShell):  $env:STOCKSECTORS_DB="db/demo.db"; python cli.py ui
 # macOS/Linux:           STOCKSECTORS_DB=db/demo.db python cli.py ui
 ```
+
+## Running OCR on Azure (optional)
+
+`ocr.backend: local` (default) runs Tesseract on this machine. `ocr.backend: azure` sends
+OCR pages to Ubuntu worker VMs through Blob Storage and Service Bus; everything else stays
+on the main machine. `python cli.py ocr status|drain|retry-failed` shows and steers it.
+Design, deployment, migration and runbooks: [docs/azure/](docs/azure/README.md);
+infrastructure (Terraform): [infra/terraform/](infra/terraform/README.md).
 
 ## Settings
 

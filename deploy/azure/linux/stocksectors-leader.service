@@ -1,0 +1,29 @@
+[Unit]
+Description=Stock Sectors OCR leader (publishes tasks, applies results; no database)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=stocksectors
+Group=stocksectors
+EnvironmentFile=/etc/stocksectors/leader.env
+WorkingDirectory=/opt/stocksectors/app
+ExecStart=/opt/stocksectors/venv/bin/python -m stocksectors.ocr_leader
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=15
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

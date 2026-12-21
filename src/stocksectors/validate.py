@@ -21,7 +21,7 @@ from pathlib import Path
 import pymupdf
 from rapidfuzz import fuzz
 
-from . import db, extract, ocr
+from . import db, extract, ocr, report_context
 from .config import fy_shift, get_config
 
 SME_SERIES = {"SM", "ST", "SZ", "SO"}   # NSE Emerge series
@@ -54,20 +54,12 @@ class ValidationResult:
         return "; ".join(f"{f.code}: {f.detail}" for f in self.failures)
 
 
-class Damaged(Exception):
-    """The PDF opens only after PyMuPDF repaired it (typically a cut-off download)."""
+Damaged = report_context.Damaged
 
 
 def _plain_texts(paths: list[Path]) -> list[str]:
     """Plain text of every page of every part (raises on a damaged file)."""
-    out = []
-    for path in paths:
-        with pymupdf.open(str(path)) as doc:
-            if doc.is_repaired:
-                raise Damaged(f"{path.name} is damaged (cut off?); PyMuPDF had to repair it")
-            for page in doc:
-                out.append(page.get_text("text"))
-    return out
+    return report_context.ReportContext("", "", list(paths)).native_plain()
 
 
 def _compact(text: str) -> str:
@@ -233,19 +225,26 @@ def _ranges(pages: list[int]) -> str:
 
 
 def validate_report(conn: sqlite3.Connection, symbol: str, fy: str,
-                    paths: list[Path] | None = None) -> ValidationResult:
-    """Run checks V1-V6 on the report of one company-year."""
+                    paths: list[Path] | None = None,
+                    ctx: report_context.ReportContext | None = None) -> ValidationResult:
+    """Run checks V1-V6 on the report of one company-year.
+
+    ``ctx`` (optional) holds the report's native text, read once for validation and
+    extraction. With remote OCR, raises ocr.OcrPending while scanned pages are still
+    being read: no check result is given for a report whose text is not all in yet."""
     cfg = get_config()
     v = cfg.validate
     company = db.company_by_symbol(conn, symbol)
     symbol = symbol.upper()
     paths = paths if paths is not None else extract.report_parts(cfg.paths.data / symbol, fy)
+    if ctx is None or not ctx.matches(paths):
+        ctx = report_context.ReportContext(symbol, fy, list(paths))
     result = ValidationResult()
     fail = result.failures.append
 
     # V1 opens
     try:
-        texts = _plain_texts(paths)
+        texts = ctx.native_plain()
     except Exception as e:  # PyMuPDF raises many kinds of errors on broken files
         fail(Failure("pdf_corrupt", f"PyMuPDF cannot read the file ({e})"))
         return result
@@ -266,7 +265,10 @@ def validate_report(conn: sqlite3.Connection, symbol: str, fy: str,
     if ocr.enabled():
         try:
             ocr_ai = {i: p.ai for i, p in
-                      ocr.fill(paths, texts, cache=ocr.cache_file(symbol, fy)).items()}
+                      ocr.fill(paths, texts, cache=ocr.cache_file(symbol, fy),
+                               report=(symbol, fy)).items()}
+        except ocr.OcrPending:   # remote OCR not finished: not a failed check, come back later
+            raise
         except Exception as e:  # OCR trouble must not hide the other checks
             ocr_ai = {}
             result.ocr_error = str(e)

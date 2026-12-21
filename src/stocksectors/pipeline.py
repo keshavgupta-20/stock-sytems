@@ -10,12 +10,16 @@ from . import db
 from .config import get_config
 from .errors import UserError
 
-STAGES = ["pending", "downloaded", "not_filed", "extracted", "needs_ocr", "queued_ai",
-          "ai_done", "imported", "import_failed", "on_hold", "skipped", "waiting"]
+STAGES = ["pending", "downloaded", "not_filed", "ocr_pending", "ocr_processing", "extracted",
+          "needs_ocr", "queued_ai", "ai_done", "imported", "import_failed", "on_hold", "skipped",
+          "waiting"]
 # only the owner moves these (Module 11 holds; Waiting tab)
 OWNER_STAGES = {"on_hold", "skipped", "waiting"}
+# remote OCR still reading the report (ocr.backend: azure): machine states, never holds.
+# holds.drain_ocr_pending moves them on; needs_ocr stays the genuine "could not read" outcome
+OCR_WAIT_STAGES = {"ocr_pending", "ocr_processing"}
 LATER_THAN_DOWNLOADED = {"extracted", "needs_ocr", "queued_ai", "ai_done", "imported",
-                         "import_failed"}
+                         "import_failed"} | OCR_WAIT_STAGES
 
 VSCODE_INSTRUCTION = "Process the queue"
 

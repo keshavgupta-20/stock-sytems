@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5   # 5: ocr_tasks, processing_runs, processing_run_events (CREATE IF NOT EXISTS)
 UNCLASSIFIED = "Unclassified"
 OTHER = "Other Businesses"   # system bucket: tiny or unplaceable businesses, never shown in the tree
 SYSTEM_NODES = (UNCLASSIFIED, OTHER)
@@ -168,6 +168,62 @@ CREATE TABLE IF NOT EXISTS waiting (
   closed_at   TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_waiting_open ON waiting(symbol, fy) WHERE status = 'waiting';
+
+-- version 5: remote OCR tasks (ocr.backend: azure). One row per page batch sent to the
+-- Ubuntu OCR workers; the source of truth for OCR completion (Service Bus is at-least-once)
+CREATE TABLE IF NOT EXISTS ocr_tasks (
+  task_id             TEXT PRIMARY KEY,           -- uuid4, stable across redeliveries
+  idempotency_key     TEXT UNIQUE NOT NULL,       -- sha256 of everything that changes the output
+  company_id          INTEGER NOT NULL REFERENCES companies(id),
+  fiscal_year         TEXT NOT NULL,
+  report_fingerprint  TEXT NOT NULL,              -- sha256 of the ordered part sha256 values
+  source_sha256       TEXT NOT NULL,              -- this PDF part
+  source_blob         TEXT NOT NULL,              -- container/name of the PDF part
+  result_blob         TEXT,                       -- container/name of the result JSON
+  part_index          INTEGER NOT NULL,
+  mode                TEXT NOT NULL,              -- full_page | pictures
+  language            TEXT NOT NULL,
+  dpi                 INTEGER NOT NULL,
+  pages_json          TEXT NOT NULL,              -- [{"local_page_index", "global_page_index"}]
+  page_count          INTEGER NOT NULL,
+  ocr_profile_version TEXT NOT NULL,
+  status              TEXT NOT NULL,   -- pending|published|processing|retrying|completed|dead_letter|cancelled
+  attempt_count       INTEGER NOT NULL DEFAULT 0,
+  worker_id           TEXT,
+  worker_build        TEXT,
+  last_error          TEXT,
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL,
+  published_at        TEXT,
+  started_at          TEXT,
+  completed_at        TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_ocr_tasks_status ON ocr_tasks(status);
+CREATE INDEX IF NOT EXISTS ix_ocr_tasks_company ON ocr_tasks(company_id, fiscal_year);
+
+-- version 5: background runs (fetch / extract / import ...) survive an API restart
+CREATE TABLE IF NOT EXISTS processing_runs (
+  id            INTEGER PRIMARY KEY,
+  kind          TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  status        TEXT NOT NULL,       -- running | done | failed | stopped | interrupted
+  params_json   TEXT,
+  progress_json TEXT,
+  summary       TEXT,
+  last_error    TEXT,
+  started_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  finished_at   TEXT
+);
+CREATE TABLE IF NOT EXISTS processing_run_events (
+  run_id     INTEGER NOT NULL REFERENCES processing_runs(id) ON DELETE CASCADE,
+  seq        INTEGER NOT NULL,
+  type       TEXT NOT NULL,
+  ts         TEXT NOT NULL,
+  event_json TEXT NOT NULL,
+  PRIMARY KEY (run_id, seq)
+);
+CREATE INDEX IF NOT EXISTS ix_runs_status ON processing_runs(status);
 
 CREATE INDEX IF NOT EXISTS ix_links_node ON company_links(node_id);
 CREATE INDEX IF NOT EXISTS ix_links_company ON company_links(company_id, fiscal_year);

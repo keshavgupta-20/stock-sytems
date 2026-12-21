@@ -43,10 +43,12 @@ from stocksectors.holds import HoldError  # noqa: E402
 from stocksectors.proposals import ProposalError  # noqa: E402
 from stocksectors.taxonomy import TreeError  # noqa: E402
 
+from .internal import router as internal_router  # noqa: E402
 from .jobs import Job, JobConflict, jobs  # noqa: E402
 from .logs import log  # noqa: E402
 
 app = FastAPI(title="Stock Sectors API", version="1.0")
+app.include_router(internal_router)   # /internal/ocr: the OCR leader VM only (role database)
 
 
 @app.on_event("startup")
@@ -66,6 +68,29 @@ def _hello() -> None:
                         "(download_interrupted): %s", len(stuck), ", ".join(stuck[:15]))
     except Exception:   # never stop the API for this
         log.exception("startup: check for unfinished downloads failed")
+    try:   # runs the last process left running: shown again, as interrupted
+        n = jobs.recover()
+        if n:
+            log.warning("startup: %d run(s) were interrupted by the last shutdown", n)
+    except Exception:
+        log.exception("startup: run history not loaded")
+    try:   # remote OCR: consume results in the background; finish reports left waiting
+        from stocksectors import ocr
+        if ocr.remote() and ocr.available():
+            from stocksectors.azure_cloud import coordinator
+            coord = coordinator.get()
+            if coord.role == "database":
+                log.info("remote OCR: database role; the OCR leader VM handles the queues")
+            else:
+                coord.start_background()
+                log.info("remote OCR: result dispatcher started")
+            start_ocr_drain()
+        elif ocr.remote():
+            log.warning("remote OCR selected but not configured: %s", ocr.unavailable_reason())
+    except JobConflict as e:
+        log.warning("startup: reports waiting for OCR not resumed yet: %s", e)
+    except Exception:
+        log.exception("startup: remote OCR could not start")
     try:   # holds made before OCR existed (or without Tesseract): check them again with OCR
         start_ocr_recheck()
     except JobConflict as e:
@@ -84,7 +109,15 @@ def _ocr_recheck_work(job: Job, conn) -> str:
         job.emit("on_hold" if stage == "on_hold" else "done_item", symbol=sym, fy=fy,
                  stage=stage, detail=row["message"] if row is not None else None)
         log.info("OCR re-check: %s %s -> %s", sym, fy, stage)
-    done = holds.recheck_with_ocr(conn, on_item=item)
+    from stocksectors import ocr
+    # remote OCR: submit every held report's pages at once instead of waiting per report;
+    # a report whose OCR is still running keeps its hold until the next re-check
+    wait = 0 if ocr.remote() else None
+    if wait is None:
+        done = holds.recheck_with_ocr(conn, on_item=item)
+    else:
+        with ocr.remote_wait(wait):
+            done = holds.recheck_with_ocr(conn, on_item=item)
     return (f"Re-checked {len(done)} held reports with OCR: "
             + (", ".join(f"{k} {v}" for k, v in counts.items()) or "nothing to do"))
 
@@ -96,6 +129,62 @@ def start_ocr_recheck():
         return None
     job = jobs.start("extract", "Re-check held scanned reports with OCR", {}, _ocr_recheck_work)
     log.info("startup: re-checking held scanned reports with OCR (job #%d)", job.id)
+    return job
+
+
+def _emit_stage(job: Job, conn, sym: str, fy: str, stage: str) -> None:
+    company = db.company_by_symbol(conn, sym)
+    row = db.get_stage(conn, company["id"], fy) if company else None
+    detail = row["message"] if row is not None else None
+    kind = ("on_hold" if stage == "on_hold" else
+            "ocr_waiting" if stage in pipeline.OCR_WAIT_STAGES else "done_item")
+    job.emit(kind, symbol=sym, fy=fy, stage=stage, detail=detail)
+
+
+def _drain(job: Job, conn, counts: dict[str, int] | None = None) -> list:
+    """Phase 2 of extraction with remote OCR: finish reports as their OCR comes back."""
+    waiting = holds.ocr_waiting_reports(conn)
+    if not waiting:
+        return []
+    job.log(f"{len(waiting)} report(s) waiting for the OCR workers; finishing them as "
+            "results come back (stop the job to leave them waiting: they resume later)")
+
+    def item(sym, fy, stage):
+        if counts is not None:
+            counts[stage] = counts.get(stage, 0) + 1
+            counts["ocr_pending"] = max(0, counts.get("ocr_pending", 0) - 1)
+        _emit_stage(job, conn, sym, fy, stage)
+
+    done = holds.drain_ocr_pending(conn, on_item=item, should_stop=lambda: job.stop_requested)
+    left = holds.ocr_waiting_reports(conn)
+    job.progress = {**job.progress, "ocr_waiting": len(left)}
+    return done
+
+
+def _ocr_drain_work(job: Job, conn) -> str:
+    counts: dict[str, int] = {}
+    done = _drain(job, conn, counts)
+    left = len(holds.ocr_waiting_reports(conn))
+    return (f"Finished {len(done)} report(s) after remote OCR"
+            + (f": {', '.join(f'{k} {v}' for k, v in counts.items() if v)}" if counts else "")
+            + (f"; {left} still waiting" if left else ""))
+
+
+def start_ocr_drain():
+    """Start a job that finishes reports waiting for remote OCR (None: none waiting)."""
+    from stocksectors import ocr
+    if not ocr.remote() or jobs.running("extract"):
+        return None
+    conn = db.connect(get_config().db_path, check_same_thread=False)
+    try:
+        waiting = holds.ocr_waiting_reports(conn)
+    finally:
+        conn.close()
+    if not waiting:
+        return None
+    job = jobs.start("extract", f"Finish {len(waiting)} reports waiting for OCR", {},
+                     _ocr_drain_work)
+    log.info("remote OCR: finishing %d waiting reports (job #%d)", len(waiting), job.id)
     return job
 USER_ERRORS = (ProposalError, TreeError, HoldError, manual.ManualReportError,
                extract.ExtractError, UserError)
@@ -1192,6 +1281,51 @@ def ocr_recheck():
     return job.public()
 
 
+@app.get("/api/ocr/status")
+def ocr_status(conn=Depends(get_read_conn)):
+    """Remote OCR progress: tasks per status, pages, workers, reports waiting. With the
+    local backend only the backend name and the reports waiting (none) are given."""
+    from stocksectors import ocr
+    if not ocr.remote():
+        return {"backend": "local", "available": ocr.available(),
+                "reason": None if ocr.available() else ocr.unavailable_reason()}
+    if not ocr.available():
+        return {"backend": "azure", "available": False, "reason": ocr.unavailable_reason()}
+    from stocksectors.azure_cloud import coordinator
+    return clean({**coordinator.get().status(), "available": True})
+
+
+class OcrRetryBody(BaseModel):
+    symbol: str | None = None
+    fy: str | None = None
+
+
+@app.post("/api/ocr/retry-failed")
+def ocr_retry_failed(body: OcrRetryBody, conn=Depends(get_conn)):
+    """Send dead-lettered OCR tasks again (after fixing workers / storage)."""
+    from stocksectors import ocr
+    if not ocr.remote():
+        raise HTTPException(400, "remote OCR is not in use (config.yaml ocr.backend: local)")
+    from stocksectors.azure_cloud import coordinator
+    cid = None
+    if body.symbol:
+        company = db.company_by_symbol(conn, body.symbol)
+        if company is None:
+            raise HTTPException(404, f"{body.symbol} not found")
+        cid = company["id"]
+    n = coordinator.get().retry_failed(cid, _fy(body.fy) if body.fy else None)
+    return {"reset": n}
+
+
+@app.post("/api/jobs/ocr-drain")
+def ocr_drain():
+    """Finish reports waiting for remote OCR (also started at API startup)."""
+    job = start_ocr_drain()
+    if job is None:
+        raise HTTPException(409, "Nothing is waiting for OCR, or an extract job is running.")
+    return job.public()
+
+
 @app.post("/api/jobs/extract")
 def start_extract(body: ExtractBody, conn=Depends(get_conn)):
     if body.symbols:
@@ -1201,7 +1335,11 @@ def start_extract(body: ExtractBody, conn=Depends(get_conn)):
         targets = ui_data.downloaded_targets(conn)
 
     def work(job: Job, conn) -> str:
+        from stocksectors import ocr
         counts: dict[str, int] = {}
+        remote = ocr.remote()
+        # remote OCR, phase 1: submit each report's OCR and move straight on to the next,
+        # so all workers stay busy; phase 2 (_drain) finishes reports as results come in
         for i, (sym, fy, *rest) in enumerate(targets, 1):
             if job.stop_requested:
                 break
@@ -1209,21 +1347,24 @@ def start_extract(body: ExtractBody, conn=Depends(get_conn)):
             job.emit("working", symbol=sym, fy=fy)
             try:
                 with locks.symbol_lock(sym):
-                    stage = holds.extract_one(conn, sym, fy, rest[0] if rest else "downloaded",
-                                              force=body.force)
-                detail = None
-                company = db.company_by_symbol(conn, sym)
-                row = db.get_stage(conn, company["id"], fy) if company else None
-                if row is not None:
-                    detail = row["message"]
-                job.emit("on_hold" if stage == "on_hold" else "done_item", symbol=sym, fy=fy,
-                         stage=stage, detail=detail)
+                    if remote:
+                        with ocr.remote_wait(0):
+                            stage = holds.extract_one(conn, sym, fy,
+                                                      rest[0] if rest else "downloaded",
+                                                      force=body.force)
+                    else:
+                        stage = holds.extract_one(conn, sym, fy, rest[0] if rest else "downloaded",
+                                                  force=body.force)
+                _emit_stage(job, conn, sym, fy, stage)
             except Exception as e:
                 stage = "error"
                 job.emit("error", symbol=sym, fy=fy, detail=str(e))
+            stage = "ocr_pending" if stage in pipeline.OCR_WAIT_STAGES else stage
             counts[stage] = counts.get(stage, 0) + 1
-        return f"Extracted {len(targets)}: " + (", ".join(f"{k} {v}" for k, v in counts.items())
-                                                or "nothing to do")
+        if remote and not job.stop_requested:
+            _drain(job, conn, counts)
+        return f"Extracted {len(targets)}: " + (", ".join(f"{k} {v}" for k, v in counts.items()
+                                                          if v) or "nothing to do")
 
     job = jobs.start("extract", f"Extract {len(targets)} reports", body.model_dump(), work)
     return job.public()
@@ -1387,6 +1528,8 @@ def delete_stock(symbol: str, body: DeleteStockBody, conn=Depends(get_conn)):
     if job:
         raise HTTPException(409, f"{symbol} is being processed by job #{job.id}. "
                                  "Stop it or wait.")
+    from .jobs import store as run_store
+    run_store.flush()   # job history still queued for the database is written first
     try:
         with locks.symbol_lock(symbol):
             result = purge.purge(conn, symbol, block_it=body.block,

@@ -371,12 +371,43 @@ def _delete_rows(conn: sqlite3.Connection, p: dict[str, Any]) -> dict[str, int]:
         if cid is not None:
             counts["companies"] = conn.execute("DELETE FROM companies WHERE id = ?",
                                                (cid,)).rowcount
+        counts.update(_scrub_run_history(conn, symbol))
         _after_delete_hook(conn)
         conn.commit()
     except BaseException:
         conn.rollback()
         raise
     return counts
+
+
+def _scrub_run_history(conn: sqlite3.Connection, symbol: str) -> dict[str, int]:
+    """Job history (processing_runs / processing_run_events) has no company column: events
+    naming the stock are deleted, and its name is cut out of run titles and parameters."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not {"processing_runs", "processing_run_events"} <= have:
+        return {}
+    word = word_re(symbol)
+    gone = [(r[0], r[1]) for r in conn.execute(
+        "SELECT run_id, seq, event_json FROM processing_run_events WHERE INSTR(event_json, ?) > 0",
+        (symbol,)) if word.search(r[2])]
+    conn.executemany("DELETE FROM processing_run_events WHERE run_id = ? AND seq = ?", gone)
+    cols = ("title", "params_json", "progress_json", "summary", "last_error")
+    edited = 0
+    for r in conn.execute("SELECT id, " + ", ".join(cols) + " FROM processing_runs WHERE "
+                          + " OR ".join(f"INSTR(COALESCE({c}, ''), ?) > 0" for c in cols),
+                          (symbol,) * len(cols)).fetchall():
+        new = {c: word.sub("[deleted stock]", r[c]) if isinstance(r[c], str) else r[c]
+               for c in cols}
+        if any(new[c] != r[c] for c in cols):
+            conn.execute("UPDATE processing_runs SET " + ", ".join(f"{c} = ?" for c in cols)
+                         + " WHERE id = ?", (*new.values(), r["id"]))
+            edited += 1
+    out = {}
+    if gone:
+        out["processing_run_events"] = len(gone)
+    if edited:
+        out["processing_runs"] = edited
+    return out
 
 
 def _after_delete_hook(conn: sqlite3.Connection) -> None:

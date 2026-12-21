@@ -1,0 +1,13 @@
+[Unit]
+Description=Stock Sectors SQLite backup (consistent copy + checks, uploaded to Blob)
+RequiresMountsFor=/srv/stocksectors
+
+[Service]
+Type=oneshot
+User=stocksectors
+Group=stocksectors
+EnvironmentFile=/etc/stocksectors/database.env
+WorkingDirectory=/srv/stocksectors/app
+ExecStart=/bin/sh -c 'stamp=$(date +%%Y%%m%%d-%%H%%M%%S); /srv/stocksectors/venv/bin/python scripts/backup_sqlite.py --out /srv/stocksectors/backups/sectors_$stamp.db --counts /srv/stocksectors/backups/sectors_$stamp.json --upload'
+# keep 14 days of local copies (Blob keeps its own, with soft delete)
+ExecStartPost=/usr/bin/find /srv/stocksectors/backups -name 'sectors_*' -mtime +14 -delete
