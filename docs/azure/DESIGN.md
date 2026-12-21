@@ -1,6 +1,46 @@
 # Remote OCR design
 
-## Split of the OCR step
+## Whole-report extraction on the workers (default)
+
+With `ocr.remote.extract_on_worker: true` (the default), an OCR worker extracts a whole
+report, not just pages. The database VM keeps only the bookkeeping:
+
+| Step | Where |
+|---|---|
+| fetch (NSE, then Screener fallback) | database VM (it owns `data/` and the database; outbound through the Central India NAT) |
+| checks V1-V6, OCR of scanned pages and pictures, page selection, `pages_<FY>.txt`, `selection_<FY>.csv`, `ocr_<FY>.json` | **OCR worker** (`python -m stocksectors.remote_extract`, a separate process per report) |
+| holds, stages, import, classification files | database VM |
+
+How one report goes (`remote_extract.py`):
+
+1. `holds.check_and_extract` on the database VM builds one `extract` task: every PDF part
+   (file name, SHA-256, blob), the company name and series, the size NSE announced, the
+   other year's page count, the NSE link, and the settings that change the outcome. The
+   existing OCR cache is sent along, so pages read before are not read again.
+2. The task goes through `ocr_tasks` and the queues like a page task (the leader uploads
+   the parts through `/internal/ocr/tasks/{id}/part?part=N` and the cache with
+   `?part=cache`). The report waits in `ocr_pending` / `ocr_processing`, never a hold.
+3. The worker downloads the parts, checks each SHA-256 (a changed file is a failed
+   result, never extracted), and runs the same `run_steps` as the laptop against a
+   throw-away SQLite file holding only this company. It returns the outcome (checks
+   failed, extraction error, or the stage reached) and the files it wrote.
+4. `drain_ocr_pending` on the database VM writes those files into `data/<SYMBOL>/` (only
+   plain file names of that year, never a PDF), sets the stage, and makes the holds
+   exactly as a local run would. A job that fails on every delivery becomes an
+   `extract_failed` hold; `cli.py resume` plans a fresh job.
+
+The job key covers the PDFs, the context, the settings and the code version, so a job is
+never sent twice and a result from other inputs is never applied. `test_remote_extract.py`
+checks that a worker-extracted report gives byte-for-byte the files, stage and holds of
+a local run.
+
+Per worker VM, `OCR_EXTRACT_CONCURRENCY` (default 1) extractions run at a time, each
+reading pages with `OCR_EXTRACT_PROCESSES` Tesseract processes (default: every vCPU);
+`OCR_EXTRACT_TIMEOUT_SECONDS` (default 5400) stops a stuck one. Set
+`extract_on_worker: false` to go back to page-only OCR tasks (below), where the database
+VM extracts.
+
+## Split of the OCR step (page OCR tasks)
 
 `ocr.fill()` used to run Tesseract inline. It is now three steps:
 

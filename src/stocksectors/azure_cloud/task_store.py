@@ -9,6 +9,10 @@ republishing) only needs a handful of operations on it, defined here twice:
   The leader VM has no database and no report files: it gets a PDF part through the API
   and uploads it to Blob Storage.
 
+An extract task (mode ``extract``) has several parts: the row passed to ``part_ok`` /
+``open_part`` then carries ``part`` (the part index) with that part's ``part_index``,
+``source_sha256`` and ``source_blob``. ``open_cache`` gives the OCR cache it sends along.
+
 Rows are plain dicts with every ``ocr_tasks`` column plus ``symbol``.
 """
 from __future__ import annotations
@@ -115,6 +119,34 @@ class LocalTaskStore:
     def open_part(self, row: dict, paths: list[Path] | None = None) -> Iterator[Path | None]:
         yield self.part_path(row, paths)
 
+    @staticmethod
+    def extract_part_row(row: dict, part: int) -> dict | None:
+        """``row`` as the row of one PDF part of its extract job (None: no such part)."""
+        if row.get("mode") != "extract" or not row.get("job_json"):
+            return None
+        parts = json.loads(row["job_json"]).get("parts") or []
+        if not 0 <= part < len(parts):
+            return None
+        p = parts[part]
+        return dict(row, part_index=p["part_index"], source_sha256=p["sha256"],
+                    source_blob=p["blob"], part=part)
+
+    @staticmethod
+    def cache_path(row: dict) -> Path | None:
+        """The report's OCR cache an extract job sends along, if it is still the same."""
+        from .. import ocr
+        if row.get("mode") != "extract" or not row.get("job_json"):
+            return None
+        cache = json.loads(row["job_json"]).get("cache")
+        if not cache:
+            return None
+        path = ocr.cache_file(row["symbol"], row["fiscal_year"])
+        return path if path.exists() and ocr.file_sha256(path) == cache["sha256"] else None
+
+    @contextlib.contextmanager
+    def open_cache(self, row: dict) -> Iterator[Path | None]:
+        yield self.cache_path(row)
+
 
 # (method, url, json body or None) -> (HTTP status, response bytes)
 Transport = Callable[[str, str, dict | None], tuple[int, bytes]]
@@ -164,22 +196,43 @@ class HttpTaskStore:
     def update(self, task_id: str, **cols) -> None:
         self._call("POST", f"/tasks/{urllib.parse.quote(task_id)}", check_update(dict(cols)))
 
+    @staticmethod
+    def _part_url(row: dict, check: bool = False, which: str | None = None) -> str:
+        q = {}
+        if which is not None:
+            q["part"] = which
+        elif row.get("part") is not None:
+            q["part"] = str(int(row["part"]))
+        if check:
+            q["check"] = "1"
+        url = f"/tasks/{urllib.parse.quote(row['task_id'])}/part"
+        return url + (f"?{urllib.parse.urlencode(q)}" if q else "")
+
     def part_ok(self, row: dict, paths=None) -> bool:
-        status, _ = self._call("GET", f"/tasks/{urllib.parse.quote(row['task_id'])}/part?check=1",
-                               ok=(204, 410))
+        status, _ = self._call("GET", self._part_url(row, check=True), ok=(204, 410))
         return status == 204
 
     @contextlib.contextmanager
-    def open_part(self, row: dict, paths=None) -> Iterator[Path | None]:
-        """Download the PDF part to a temporary file (None: it changed or is gone)."""
-        status, data = self._call("GET", f"/tasks/{urllib.parse.quote(row['task_id'])}/part",
-                                  ok=(200, 410))
+    def _download(self, url: str, filename: str) -> Iterator[Path | None]:
+        status, data = self._call("GET", url, ok=(200, 410))
         if status == 410:
             yield None
             return
         with tempfile.TemporaryDirectory(prefix="ocr-part-") as tmp:
-            path = Path(tmp) / "part.pdf"
+            path = Path(tmp) / filename
             path.write_bytes(data)
+            yield path
+
+    @contextlib.contextmanager
+    def open_part(self, row: dict, paths=None) -> Iterator[Path | None]:
+        """Download the PDF part to a temporary file (None: it changed or is gone)."""
+        with self._download(self._part_url(row), "part.pdf") as path:
+            yield path
+
+    @contextlib.contextmanager
+    def open_cache(self, row: dict) -> Iterator[Path | None]:
+        """Download the OCR cache an extract job sends along (None: changed or gone)."""
+        with self._download(self._part_url(row, which="cache"), "ocr-cache.json") as path:
             yield path
 
     def report_leader(self, state: dict) -> None:

@@ -1,11 +1,13 @@
-# Ubuntu OCR worker VMs only (python -m stocksectors.ocr_worker).
+# Ubuntu OCR worker VMs only (python -m stocksectors.ocr_worker; it also runs whole-report
+# extraction: python -m stocksectors.remote_extract).
 # System packages first: sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
-# No Node.js, React, Express, FastAPI, Streamlit or pandas: the worker reads pages, nothing else.
+# No Node.js, React, Express, FastAPI, Streamlit or pandas: the worker reads and extracts reports.
 # PyMuPDF: the SAME version as the Windows coordinator (2.2 when this was written), so the
 # layout text from a worker matches what local OCR produced. Check: pip show pymupdf
 PyMuPDF==2.2          # OCR through page.get_textpage_ocr + layout text (same code as local OCR)
 numpy>=1.26           # imported by stocksectors.extract (layout text)
 PyYAML>=6.0           # imported by stocksectors.config / extract
+rapidfuzz>=3.9        # imported by stocksectors.validate (report checks V1-V6)
 azure-identity==1.27.1
 azure-storage-blob==12.31.1
 azure-servicebus==7.15.0

@@ -85,6 +85,9 @@ OCR_WORKER_ID=$WORKER_ID
 OCR_WORKER_CONCURRENCY=$CONCURRENCY
 OCR_SCRATCH_DIR=$SCRATCH
 OCR_MAX_PAGE_ATTEMPTS=3
+# whole-report extraction (ocr.remote.extract_on_worker on the database VM)
+OCR_EXTRACT_CONCURRENCY=1
+OCR_EXTRACT_TIMEOUT_SECONDS=5400
 STOCKSECTORS_BUILD=$BUILD
 PYTHONPATH=$APP/src
 # one Tesseract thread per page: concurrency is set above, not by OpenMP

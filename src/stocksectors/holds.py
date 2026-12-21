@@ -442,25 +442,26 @@ def check_and_extract(conn: sqlite3.Connection, symbol: str, fy: str, force: boo
     paths = extract.report_parts(folder, fy)
     if not paths:  # same message and behaviour as the extractor
         return extract.extract_company(conn, symbol, fy, force=True)
-    from . import ocr
+    from . import ocr, remote_extract
     from .report_context import ReportContext
-    ctx = ReportContext(symbol, fy, paths)   # native text read once for both steps
     try:
-        if not force_checks:
-            # full-page OCR (scanned / badly encoded pages) is merged before the checks run
-            result = validate.validate_report(conn, symbol, fy, paths, ctx=ctx)
-            if not result.ok:
-                first = result.failures[0]
-                hold(conn, symbol, fy, "validate", first.code,
-                     f"{cfg.rel(paths[0])}: {result.detail()}", _replace_action(symbol, fy))
-                return "on_hold"
-        # picture OCR is only planned for reports that passed the checks
-        stage = extract.extract_company(conn, symbol, fy, force=True, ctx=ctx)
+        if remote_extract.enabled():
+            # an OCR worker runs the checks and the extraction; the outcome is applied here
+            outcome = remote_extract.run(conn, company, fy, paths, force_checks=force_checks)
+        else:
+            ctx = ReportContext(symbol, fy, paths)   # native text read once for both steps
+            outcome = remote_extract.run_steps(conn, symbol, fy, paths, force_checks, ctx)
     except ocr.OcrPending as e:
         return _ocr_waiting(conn, company["id"], symbol, fy, e, cfg.rel(paths[0]))
-    except extract.ExtractError as e:
-        hold(conn, symbol, fy, "extract", "extract_failed", str(e), _replace_action(symbol, fy))
+    if outcome["kind"] == "validate_failed":
+        hold(conn, symbol, fy, "validate", outcome["code"],
+             f"{cfg.rel(paths[0])}: {outcome['detail']}", _replace_action(symbol, fy))
         return "on_hold"
+    if outcome["kind"] == "extract_error":
+        hold(conn, symbol, fy, "extract", "extract_failed", outcome["message"],
+             _replace_action(symbol, fy))
+        return "on_hold"
+    stage = outcome["stage"]
     if stage == "extracted" and not force_checks:
         review = _coverage_needs_review(symbol, fy)
         if review:

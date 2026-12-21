@@ -27,6 +27,10 @@ class ReportContext:
     _plain: list[str] | None = field(default=None, repr=False)
     _ai: list[str] | None = field(default=None, repr=False)
     _labels: list[str] | None = field(default=None, repr=False)
+    # facts validation would otherwise read from the data folder, given by the database
+    # VM to an OCR worker that extracts the report (remote_extract.py): other_year_pages,
+    # nse_listed
+    precomputed: dict = field(default_factory=dict)
 
     @property
     def report(self) -> tuple[str, str]:

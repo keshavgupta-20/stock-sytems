@@ -5,7 +5,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 5   # 5: ocr_tasks, processing_runs, processing_run_events (CREATE IF NOT EXISTS)
+SCHEMA_VERSION = 6   # 5: ocr_tasks, processing_runs, processing_run_events (CREATE IF NOT EXISTS)
+                     # 6: ocr_tasks.job_json (whole-report extraction on an OCR worker)
 UNCLASSIFIED = "Unclassified"
 OTHER = "Other Businesses"   # system bucket: tiny or unplaceable businesses, never shown in the tree
 SYSTEM_NODES = (UNCLASSIFIED, OTHER)
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS ocr_tasks (
   language            TEXT NOT NULL,
   dpi                 INTEGER NOT NULL,
   pages_json          TEXT NOT NULL,              -- [{"local_page_index", "global_page_index"}]
+  job_json            TEXT,                       -- mode extract: parts + report context
   page_count          INTEGER NOT NULL,
   ocr_profile_version TEXT NOT NULL,
   status              TEXT NOT NULL,   -- pending|published|processing|retrying|completed|dead_letter|cancelled
@@ -256,6 +258,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     have = {r[1] for r in conn.execute("PRAGMA table_info(taxonomy_nodes)")}
     if "merged_into" not in have:
         conn.execute("ALTER TABLE taxonomy_nodes ADD COLUMN merged_into INTEGER")
+    # version 6: an OCR task can be a whole-report extraction job (remote_extract.py)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(ocr_tasks)")}
+    if "job_json" not in have:
+        conn.execute("ALTER TABLE ocr_tasks ADD COLUMN job_json TEXT")
     conn.execute("UPDATE schema_version SET version = ? WHERE version < ?",
                  (SCHEMA_VERSION, SCHEMA_VERSION))
 

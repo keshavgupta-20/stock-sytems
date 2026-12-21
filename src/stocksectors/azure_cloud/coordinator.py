@@ -25,6 +25,10 @@ Flow for one report (called from ocr.fill through ocr.execute_ocr_remote):
    OCR quality rules are applied by ocr.merge_ocr_results, here on Windows) or raises
    ocr.OcrPending. SQLite is the source of truth, so a restart loses nothing.
 
+Whole-report extraction (``ocr.remote.extract_on_worker``, remote_extract.py) uses the
+same rows, queue and states with mode ``extract``: one task per report, its PDF parts and
+context in ``job_json``; the result carries the outcome instead of page texts.
+
 Write transactions are short; no SQLite transaction is held while waiting on the queue,
 uploading or downloading.
 """
@@ -112,6 +116,7 @@ class Coordinator:
     def task_from_row(row: sqlite3.Row) -> c.OcrTask:
         pages = [c.PageRef(p["local_page_index"], p["global_page_index"])
                  for p in json.loads(row["pages_json"])]
+        raw_job = row["job_json"] if "job_json" in row.keys() else None
         return c.OcrTask(task_id=row["task_id"], idempotency_key=row["idempotency_key"],
                          symbol=row["symbol"], fiscal_year=row["fiscal_year"],
                          report_fingerprint=row["report_fingerprint"],
@@ -119,7 +124,8 @@ class Coordinator:
                          part_index=row["part_index"], mode=row["mode"],
                          language=row["language"], dpi=row["dpi"], pages=pages,
                          ocr_profile_version=row["ocr_profile_version"],
-                         created_at=row["created_at"])
+                         created_at=row["created_at"],
+                         job=json.loads(raw_job) if raw_job else None)
 
     # ---------------------------------------------------------------- planning
     def build_tasks(self, symbol: str, fy: str, paths: list[Path], plan) -> list[c.OcrTask]:
@@ -163,13 +169,16 @@ class Coordinator:
                     "INSERT OR IGNORE INTO ocr_tasks (task_id, idempotency_key, company_id, "
                     "fiscal_year, report_fingerprint, source_sha256, source_blob, part_index, "
                     "mode, language, dpi, pages_json, page_count, ocr_profile_version, status, "
-                    "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)",
+                    "created_at, updated_at, job_json) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
                     (t.task_id, t.idempotency_key, company_id, t.fiscal_year,
                      t.report_fingerprint, t.source_sha256, t.source_blob, t.part_index, t.mode,
                      t.language, t.dpi,
                      json.dumps([{"local_page_index": p.local_page_index,
                                   "global_page_index": p.global_page_index} for p in t.pages]),
-                     len(t.pages), t.ocr_profile_version, now, now))
+                     (int(t.job.get("page_count") or 0) if t.job else len(t.pages)),
+                     t.ocr_profile_version, now, now,
+                     json.dumps(t.job, sort_keys=True) if t.job else None))
             conn.commit()
             rows = [dict(r) for r in self._rows(conn, [t.idempotency_key for t in tasks])
                     if r["status"] == "pending"]
@@ -178,28 +187,60 @@ class Coordinator:
         if self.role == "single":
             self._publish_rows(rows, paths)
 
+    def _ensure_part(self, row: dict, checked: set[str], paths: list[Path] | None) -> bool:
+        """The PDF part of ``row`` is in Blob Storage (uploaded now if it was not). False:
+        the report's file changed or is gone since the task was planned."""
+        container, name = c.split_blob_ref(row["source_blob"])
+        if row["source_blob"] in checked:
+            return True
+        if self.blobs.exists(container, name):
+            if not self.store.part_ok(row, paths):
+                return False
+        else:
+            with self.store.open_part(row, paths) as part:
+                if part is None:
+                    return False
+                self.blobs.upload_file(container, name, part, overwrite=False)
+        checked.add(row["source_blob"])
+        return True
+
+    def _ensure_cache(self, row: dict, job: dict) -> None:
+        """Upload the OCR cache sent along with an extract job (it saves the worker OCR
+        work). Best effort: without it the worker reads those pages again."""
+        cache = job.get("cache")
+        if not cache:
+            return
+        try:
+            container, name = c.split_blob_ref(cache["blob"])
+            if self.blobs.exists(container, name):
+                return
+            with self.store.open_cache(row) as path:
+                if path is not None:
+                    self.blobs.upload_file(container, name, path, overwrite=False)
+        except Exception as e:
+            log.info("OCR cache of task %s not uploaded: %s", row["task_id"], e)
+
     def _publish_rows(self, rows: list[dict], paths: list[Path] | None = None) -> int:
-        """Upload each task's PDF part once and publish the task. A PDF that changed since
-        the task was planned cancels it (a stale task must never run)."""
+        """Upload each task's PDF part(s) once and publish the task. A PDF that changed
+        since the task was planned cancels it (a stale task must never run)."""
         n = 0
         checked: set[str] = set()
         gone = "source PDF part changed or missing before publishing"
         for row in rows:
             try:
-                container, name = c.split_blob_ref(row["source_blob"])
-                if row["source_blob"] in checked or self.blobs.exists(container, name):
-                    ok = row["source_blob"] in checked or self.store.part_ok(row, paths)
-                    if not ok:
-                        self.store.update(row["task_id"], status="cancelled", last_error=gone)
-                        continue
+                if row["mode"] == c.EXTRACT:
+                    job = json.loads(row["job_json"])
+                    ok = all(self._ensure_part(
+                        dict(row, part_index=p["part_index"], source_sha256=p["sha256"],
+                             source_blob=p["blob"], part=p["part_index"]), checked, paths)
+                        for p in job["parts"])
+                    if ok:
+                        self._ensure_cache(row, job)
                 else:
-                    with self.store.open_part(row, paths) as part:
-                        if part is None:
-                            self.store.update(row["task_id"], status="cancelled",
-                                              last_error=gone)
-                            continue
-                        self.blobs.upload_file(container, name, part, overwrite=False)
-                checked.add(row["source_blob"])
+                    ok = self._ensure_part(row, checked, paths)
+                if not ok:
+                    self.store.update(row["task_id"], status="cancelled", last_error=gone)
+                    continue
                 task = self.task_from_row(row)
                 self.bus.send(self.settings.ocr_tasks_queue, task.to_json(),
                               message_id=task.task_id)
@@ -358,7 +399,6 @@ class Coordinator:
 
     def execute(self, symbol: str, fy: str, paths: list[Path], plan,
                 wait_seconds: float) -> tuple[dict[int, tuple[str, str]], set[int]]:
-        from ..ocr import OcrPending
         if self.role == "leader":
             raise RuntimeError("the leader VM has no reports: OCR is planned on the database VM")
         symbol = symbol.upper()
@@ -371,7 +411,14 @@ class Coordinator:
             raise ValueError(f"{symbol}: not in the companies table")
         tasks = self.build_tasks(symbol, fy, paths, plan)
         self.submit(company["id"], tasks, paths)
-        keys = [t.idempotency_key for t in tasks]
+        rows = self.wait([t.idempotency_key for t in tasks], wait_seconds)
+        return self._collect(rows)
+
+    def wait(self, keys: list[str], wait_seconds: float,
+             noun: str = "OCR tasks") -> list[sqlite3.Row]:
+        """Rows of these tasks once none is active; raises ocr.OcrPending after
+        ``wait_seconds`` (0: look once)."""
+        from ..ocr import OcrPending
         poll = max(0.05, float(self._remote_cfg().result_poll_interval_seconds))
         deadline = time.monotonic() + max(0.0, wait_seconds)
         while True:
@@ -383,39 +430,72 @@ class Coordinator:
                 conn.close()
             active = [r for r in rows if r["status"] in ACTIVE]
             if not active:
-                break
+                return rows
             if time.monotonic() >= deadline:
                 busy = sum(r["status"] in ("processing", "retrying") for r in rows)
                 queued = len(active) - busy
                 done = len(rows) - len(active)
                 err = f"; last error: {self.last_error}" if self.last_error and queued else ""
-                raise OcrPending(f"{done} of {len(rows)} OCR tasks done ({queued} queued, "
-                                 f"{busy} being read){err}",
+                raise OcrPending(f"{done} of {len(rows)} {noun} done ({queued} queued, "
+                                 f"{busy} being worked on){err}",
                                  stage="ocr_processing" if busy else "ocr_pending",
                                  pending=queued, processing=busy, done=done)
             time.sleep(poll)
-        return self._collect(rows)
+
+    def read_result(self, row: sqlite3.Row) -> c.OcrResult:
+        """The checked result of a completed task. Raises ocr.OcrPending (and sends the
+        task again) when the result is gone or does not match its task."""
+        from ..ocr import OcrPending
+        try:
+            container, name = c.split_blob_ref(row["result_blob"])
+            result = c.OcrResult.from_json(self.blobs.download_bytes(container, name))
+        except BlobNotFound as e:
+            self._reject(row, f"result blob vanished ({e})")
+            raise OcrPending("a worker result went missing; the task was sent again")
+        except c.ContractError as e:
+            self._reject(row, str(e))
+            raise OcrPending("a worker result could not be read; the task was sent again")
+        except Exception as e:   # storage unreachable: try again later
+            raise OcrPending(f"worker results could not be read: {e}") from e
+        problems = result.mismatches(self.task_from_row(row))
+        if problems:
+            self._reject(row, "; ".join(problems))
+            raise OcrPending("a worker result did not match its task; sent again")
+        return result
+
+    def forget_extract_jobs(self, company_id: int, fy: str) -> int:
+        """Delete the report's settled extract jobs (applied, or made by older code)."""
+        conn = self._conn()
+        try:
+            n = conn.execute(
+                "DELETE FROM ocr_tasks WHERE company_id = ? AND fiscal_year = ? AND mode = ? "
+                f"AND status IN ({','.join('?' * len(TERMINAL))})",
+                (company_id, fy, c.EXTRACT, *TERMINAL)).rowcount
+            conn.commit()
+            return n
+        finally:
+            conn.close()
+
+    def forget(self, task_id: str | None = None, key: str | None = None,
+               statuses: tuple[str, ...] = TERMINAL) -> int:
+        """Delete settled task rows (by id or idempotency key), so the same work can be
+        planned afresh (an extract job the owner asks to run again)."""
+        conn = self._conn()
+        try:
+            col, value = ("task_id", task_id) if task_id else ("idempotency_key", key)
+            n = conn.execute(f"DELETE FROM ocr_tasks WHERE {col} = ? AND status IN "
+                             f"({','.join('?' * len(statuses))})", (value, *statuses)).rowcount
+            conn.commit()
+            return n
+        finally:
+            conn.close()
 
     def _collect(self, rows: list[sqlite3.Row]) -> tuple[dict[int, tuple[str, str]], set[int]]:
-        from ..ocr import OcrPending
         got: dict[int, tuple[str, str]] = {}
         failed: set[int] = set()
         for row in rows:
             if row["status"] == "completed":
-                try:
-                    container, name = c.split_blob_ref(row["result_blob"])
-                    result = c.OcrResult.from_json(self.blobs.download_bytes(container, name))
-                except BlobNotFound as e:
-                    self._reject(row, f"result blob vanished ({e})")
-                    raise OcrPending("an OCR result went missing; the task was sent again")
-                except c.ContractError:
-                    raise
-                except Exception as e:   # storage unreachable: try again later
-                    raise OcrPending(f"OCR results could not be read: {e}") from e
-                problems = result.mismatches(self.task_from_row(row))
-                if problems:
-                    self._reject(row, "; ".join(problems))
-                    raise OcrPending("an OCR result did not match its task; sent again")
+                result = self.read_result(row)
                 for p in result.pages:
                     # a page the worker could not read on its last attempt: empty, like local
                     got[p.global_page_index] = ("", "") if p.error else (p.plain, p.ai)

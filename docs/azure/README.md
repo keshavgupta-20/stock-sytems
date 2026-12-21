@@ -10,18 +10,18 @@ Four Ubuntu 24.04 VMs in three regions (the free-trial limit is 4 vCPU per regio
  │                                                          │   ├─ Blob annual-reports (PDF parts)
  │                                       /api + /internal   │   ├─ Service Bus ocr-tasks  ─────────┐
  ├─ database 10.40.0.36  D2s_v5  FastAPI :8000 ◄────────────┘   └─ Service Bus ocr-results ◄─────┐ │
- │     SQLite, data/, downloads, validation, extraction, merge, import (data disk /srv)          │ │
+ │     SQLite, data/, fetch, holds, import; applies worker results (data disk /srv)         │ │
  ├─ Blob Storage (private endpoint), Service Bus, Bastion, Log Analytics                        │ │
  │                                                                                              │ │
- South India (spoke 10.41.0.0/24, peered)   ocrvm-01 D4s_v5  Tesseract only, no database ───────┤ │
- East Asia   (spoke 10.42.0.0/24, peered)   ocrvm-02 D4s_v5  Tesseract only, no database ───────┘◄┘
+ South India (spoke 10.41.0.0/24, peered)   ocrvm-01 D4s_v5  checks + OCR + extraction ─────────┤ │
+ East Asia   (spoke 10.42.0.0/24, peered)   ocrvm-02 D4s_v5  checks + OCR + extraction ─────────┘◄┘
 ```
 
 | VM | Runs | Has |
 |---|---|---|
 | leader | Express UI gateway (proxies `/api` to the database VM) and the OCR leader (publishes tasks, checks results) | no database, no report files |
-| database | FastAPI, every job (fetch, extract, import), SQLite, report files, OCR planning and merging | the only copy of the data (data disk) |
-| ocrvm-01 / 02 | Tesseract OCR worker | nothing but scratch files |
+| database | FastAPI, the jobs (fetch, import), SQLite, report files; sends each report to a worker and records the outcome (stages, holds, pages files) | the only copy of the data (data disk) |
+| ocrvm-01 / 02 | the whole extraction of a report: checks V1-V6, Tesseract OCR, page selection, pages file (DESIGN.md) | nothing but scratch files |
 
 | Document | Use it for |
 |---|---|

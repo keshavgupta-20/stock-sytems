@@ -60,6 +60,7 @@ def az(cfg, conn, tmp_path, monkeypatch):
     cfg.azure.emulator_dir = str(tmp_path / "emu")
     cfg.ocr.remote.result_poll_interval_seconds = 0.02
     cfg.ocr.remote.task_wait_timeout_seconds = 0
+    cfg.ocr.remote.extract_on_worker = False     # page OCR tasks (test_remote_extract.py: jobs)
     cfg.validate.min_pages_main = 1
     monkeypatch.setattr(ocr, "tessdata_dir", _no_local_tesseract)
     monkeypatch.setattr(ocr, "execute_ocr_local", _no_local_tesseract)

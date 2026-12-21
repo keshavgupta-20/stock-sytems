@@ -54,7 +54,10 @@ DEFAULTS: dict[str, Any] = {
                        "task_wait_timeout_seconds": 1800, "result_poll_interval_seconds": 2,
                        "max_application_attempts": 5, "lock_renewal_enabled": True,
                        "profile_version": "1", "republish_after_seconds": 7200,
-                       "heartbeat_stale_seconds": 180}},
+                       "heartbeat_stale_seconds": 180,
+                       # true: an OCR worker runs the whole extraction of a report (checks,
+                       # OCR, page selection, pages file); false: workers only OCR pages
+                       "extract_on_worker": True}},
     # Azure endpoints and names only: authentication is the VM's managed identity, never a key
     "azure": {"enabled": False, "storage_account_url": "", "reports_container": "annual-reports",
               "ocr_results_container": "ocr-results", "backup_container": "processing-backups",

@@ -1,4 +1,4 @@
-"""OCR worker for the Ubuntu VMs: Tesseract only, nothing else of the application.
+"""OCR worker for the Ubuntu VMs: page OCR, and whole-report extraction.
 
     python -m stocksectors.ocr_worker            # run until SIGTERM (systemd)
     python -m stocksectors.ocr_worker --once     # handle what is queued now, then exit
@@ -9,6 +9,14 @@ azure_cloud/settings.py: AZURE_STORAGE_ACCOUNT_URL, AZURE_SERVICEBUS_NAMESPACE, 
 container names, OCR_WORKER_ID, OCR_WORKER_CONCURRENCY, OCR_SCRATCH_DIR. Authentication is
 the VM's managed identity. The worker never opens SQLite and never decides anything about
 a report: it reads pages and returns text.
+
+An ``extract`` task (ocr.remote.extract_on_worker on the database VM) is a whole report:
+the worker downloads every PDF part (and the OCR cache sent along), checks each SHA-256,
+and runs the checks, OCR, page selection and the pages file in a separate process
+(python -m stocksectors.remote_extract, its own throw-away SQLite file, never the real
+database). Its result holds the outcome and the files it wrote; the database VM applies
+them. OCR_EXTRACT_CONCURRENCY (default 1) extractions run at a time per VM, each reading
+pages with OCR_EXTRACT_PROCESSES Tesseract processes (default: all vCPUs).
 
 Per task (Peek-Lock, idempotent):
  1. receive; 2. validate the task; 3. if a valid result blob already exists, notify and
@@ -29,6 +37,7 @@ import platform
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -43,6 +52,13 @@ from .azure_cloud.service_bus import LockLost, Message, make_bus
 
 log = logging.getLogger("stocksectors.ocr_worker")
 HEARTBEAT_SECONDS = 30
+# whole-report extractions running at once on this VM (each uses every vCPU for OCR)
+EXTRACT_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get(
+    "OCR_EXTRACT_CONCURRENCY", "1"))))
+
+
+class ExtractJobFailed(RuntimeError):
+    """The extraction process failed (retried while deliveries remain)."""
 
 
 def build_id() -> str:
@@ -68,6 +84,7 @@ class WorkerConfig:
     max_page_attempts: int = 3        # deliveries before failed pages are returned as such
     lock_renewal_seconds: float = 3600.0
     receive_wait: float = 10.0
+    extract_timeout_seconds: float = 5400.0   # one whole-report extraction at most
 
     @classmethod
     def from_env(cls) -> "WorkerConfig":
@@ -75,7 +92,9 @@ class WorkerConfig:
                    concurrency=max(1, int(os.environ.get("OCR_WORKER_CONCURRENCY", "2"))),
                    scratch=Path(os.environ.get("OCR_SCRATCH_DIR")
                                 or Path(tempfile.gettempdir()) / "stocksectors-ocr"),
-                   max_page_attempts=max(1, int(os.environ.get("OCR_MAX_PAGE_ATTEMPTS", "3"))))
+                   max_page_attempts=max(1, int(os.environ.get("OCR_MAX_PAGE_ATTEMPTS", "3"))),
+                   extract_timeout_seconds=float(os.environ.get("OCR_EXTRACT_TIMEOUT_SECONDS",
+                                                                "5400")))
 
 
 def _tesseract_dir(language: str) -> str:
@@ -117,14 +136,40 @@ def ocr_task_pages(pdf: Path, task: c.OcrTask) -> list[c.PageResult]:
     return out
 
 
+def run_extract_process(jobdir: Path, timeout: float) -> dict:
+    """Extract the report in ``jobdir`` in a fresh Python process (remote_extract.py):
+    its own config and throw-away database, so nothing leaks between jobs or threads."""
+    from .remote_extract import OUTCOME_FILE
+    env = dict(os.environ)
+    src = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env["STOCKSECTORS_OCR_BACKEND"] = "local"
+    try:
+        proc = subprocess.run([sys.executable, "-m", "stocksectors.remote_extract", str(jobdir)],
+                              env=env, cwd=str(jobdir), capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise ExtractJobFailed(f"extraction took longer than {timeout:.0f} s") from e
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
+        raise ExtractJobFailed(f"extraction process exited with {proc.returncode}: "
+                               + " | ".join(tail)[-1500:])
+    try:
+        return json.loads((jobdir / OUTCOME_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ExtractJobFailed(f"extraction wrote no readable outcome ({e})") from e
+
+
 class Worker:
     def __init__(self, cfg: WorkerConfig, settings: settings_mod.AzureSettings,
-                 blobs=None, bus=None, ocr_fn=ocr_task_pages) -> None:
+                 blobs=None, bus=None, ocr_fn=ocr_task_pages,
+                 extract_fn=run_extract_process) -> None:
         self.cfg = cfg
         self.settings = settings
         self.blobs = blobs if blobs is not None else make_blob_store(settings)
         self.bus = bus if bus is not None else make_bus(settings)
         self.ocr_fn = ocr_fn
+        self.extract_fn = extract_fn
         self.build = build_id()
         self.stop = threading.Event()
         self.started = time.time()
@@ -177,13 +222,14 @@ class Worker:
 
         with contextlib.suppress(Exception):      # progress only; the result is what counts
             self._notify(task, "started", msg)
+        self.cfg.scratch.mkdir(parents=True, exist_ok=True)
         workdir = Path(tempfile.mkdtemp(prefix="task-", dir=str(self.cfg.scratch)))
         started = c.utc_now()
+        lock_for = self.cfg.lock_renewal_seconds
+        if task.mode == c.EXTRACT:      # may wait for the extraction slot, then run long
+            lock_for = max(lock_for, 2 * self.cfg.extract_timeout_seconds + 600)
         try:
-            with self.bus.keep_lock(msg, self.cfg.lock_renewal_seconds):
-                pdf = workdir / "part.pdf"
-                self.blobs.download_to(src_container, src_name, pdf)          # 4
-                actual = _sha256(pdf)                                         # 5
+            with self.bus.keep_lock(msg, lock_for):
                 result = c.OcrResult(
                     task_id=task.task_id, idempotency_key=task.idempotency_key,
                     symbol=task.symbol, fiscal_year=task.fiscal_year,
@@ -193,6 +239,26 @@ class Worker:
                     ocr_profile_version=task.ocr_profile_version,
                     worker_id=self.cfg.worker_id, worker_build=self.build,
                     status="completed", started_at=started)
+                if task.mode == c.EXTRACT:
+                    try:
+                        self._extract(task, workdir, result)
+                    except ExtractJobFailed as e:
+                        if msg.delivery_count < self.cfg.max_page_attempts:
+                            log.warning("task %s: %s; retrying (delivery %d)", task.task_id, e,
+                                        msg.delivery_count)
+                            self.bus.abandon(msg)
+                            return "retry_extract"
+                        result.status, result.error = "failed", str(e)[:2000]
+                        log.error("task %s: %s", task.task_id, result.error)
+                    result.completed_at = c.utc_now()
+                    self.blobs.upload_bytes(res_container, res_name,
+                                            result.to_json().encode("utf-8"), overwrite=True)
+                    self._notify(task, "result", msg, result.status, ref, result.error)
+                    self.bus.complete(msg)
+                    return result.status
+                pdf = workdir / "part.pdf"
+                self.blobs.download_to(src_container, src_name, pdf)          # 4
+                actual = _sha256(pdf)                                         # 5
                 if actual != task.source_sha256:
                     result.status = "failed"
                     result.error = (f"source checksum mismatch: blob has {actual}, task "
@@ -224,6 +290,57 @@ class Worker:
             return "abandoned"
         finally:
             shutil.rmtree(workdir, ignore_errors=True)                        # 13
+
+    def _extract(self, task: c.OcrTask, workdir: Path, result: c.OcrResult) -> None:
+        """Whole-report extraction: download and check every part, run the extraction
+        process, put its outcome in ``result``. A changed file is a failed result (never
+        retried); a crashed or timed-out process raises ExtractJobFailed."""
+        job = task.job or {}
+        folder = workdir / "data" / task.symbol
+        folder.mkdir(parents=True)
+        for p in job["parts"]:
+            container, name = c.split_blob_ref(p["blob"])
+            if container != self.settings.reports_container:
+                result.status, result.error = "failed", f"part blob {p['blob']} is outside " \
+                                                        f"{self.settings.reports_container}"
+                return
+            dest = folder / p["name"]
+            self.blobs.download_to(container, name, dest)
+            actual = _sha256(dest)
+            if actual != p["sha256"]:
+                result.status = "failed"
+                result.error = (f"source checksum mismatch: {p['name']} blob has {actual}, "
+                                f"task expects {p['sha256']}")
+                log.error("task %s: %s", task.task_id, result.error)
+                return
+        cache = job.get("cache")
+        if cache:                     # saves OCR work; without it the pages are read again
+            dest = folder / f"ocr_{task.fiscal_year}.json"
+            try:
+                container, name = c.split_blob_ref(cache["blob"])
+                self.blobs.download_to(container, name, dest)
+                if _sha256(dest) != cache["sha256"]:
+                    dest.unlink()
+            except Exception as e:
+                log.info("task %s: OCR cache not used (%s)", task.task_id, e)
+                with contextlib.suppress(OSError):
+                    dest.unlink()
+        ocr_on = bool((job.get("config") or {}).get("ocr", {}).get("enabled", True))
+        try:
+            tessdata = _tesseract_dir(task.language) if ocr_on else ""
+        except RuntimeError as e:
+            raise ExtractJobFailed(str(e)) from e
+        run = dict(job, tessdata=tessdata, ocr_processes=int(
+            os.environ.get("OCR_EXTRACT_PROCESSES") or os.cpu_count() or 1))
+        from .remote_extract import JOB_FILE
+        (workdir / JOB_FILE).write_text(json.dumps(run), encoding="utf-8")
+        with EXTRACT_SLOTS:
+            outcome = self.extract_fn(workdir, self.cfg.extract_timeout_seconds)
+        try:
+            c._check_outcome(outcome, "extraction outcome")
+        except c.ContractError as e:
+            raise ExtractJobFailed(str(e)) from e
+        result.outcome = outcome
 
     # ---------------------------------------------------------------- loop
     def heartbeat(self, status: str = "running") -> None:

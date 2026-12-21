@@ -301,7 +301,8 @@ def validate_report(conn: sqlite3.Connection, symbol: str, fy: str,
         fail(Failure("pages_too_few", f"{len(texts)} pages; a {'SME' if sme else 'main board'} "
                                       f"annual report has at least {minimum}"))
     else:
-        other = other_year_pages(symbol, fy)
+        other = (ctx.precomputed["other_year_pages"] if "other_year_pages" in ctx.precomputed
+                 else other_year_pages(symbol, fy))
         # a shorter report than last year's is fine when it has the statements
         if other and len(texts) < v.min_ratio_vs_other_year * other and not pnl:
             fail(Failure("pages_too_few", f"{len(texts)} pages, under "
@@ -310,8 +311,9 @@ def validate_report(conn: sqlite3.Connection, symbol: str, fy: str,
 
     # V4 right report
     name = company["name"] if company else symbol
-    if not name_on_pages(name, symbol, texts[:NAME_PAGES]) and not nse_listed_file(
-            symbol, fy, paths):
+    if not name_on_pages(name, symbol, texts[:NAME_PAGES]) and not (
+            ctx.precomputed["nse_listed"] if "nse_listed" in ctx.precomputed
+            else nse_listed_file(symbol, fy, paths)):
         fail(Failure("wrong_report", f"'{name}' / {symbol} not found on the first "
                                      f"{NAME_PAGES} pages"))
     first = "\n".join(texts[:YEAR_PAGES])

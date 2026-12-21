@@ -75,6 +75,10 @@ ocr:                           # scanned pages: read with Tesseract OCR before t
     profile_version: "1"       #     bump when OCR output changes: cached OCR is read again
     republish_after_seconds: 7200    # a task silent this long is published again
     heartbeat_stale_seconds: 180     # a worker silent this long shows as unhealthy
+    extract_on_worker: true    #     true: an OCR worker does the whole extraction of a report
+                               #     (checks V1-V6, OCR, page selection, pages_<FY>.txt) and the
+                               #     database VM only records the outcome; false: workers OCR
+                               #     pages and the database VM extracts
 azure:                         # names and endpoints only; auth = the VM's managed identity
   enabled: false               #   true on the Azure VMs (with ocr.backend: azure)
   storage_account_url: ""      #   https://<account>.blob.core.windows.net (terraform output)

@@ -4,7 +4,8 @@
     GET  /internal/ocr/due?republish_after=s     tasks to publish (pending or quiet)
     GET  /internal/ocr/tasks/{id}                one task row (410: unknown)
     POST /internal/ocr/tasks/{id}                change status/worker/result columns only
-    GET  /internal/ocr/tasks/{id}/part[?check=1] the task's PDF part (410: changed or gone)
+    GET  /internal/ocr/tasks/{id}/part[?check=1] the task's PDF part (410: changed or gone);
+         &part=N   part N of an extract job; part=cache  the OCR cache it sends along
     POST /internal/ocr/leader                    leader status (shown in /api/ocr/status)
 
 Not under /api, so the Express UI gateway never forwards it. Reachable only from the leader:
@@ -74,14 +75,26 @@ def update_task(task_id: str, cols: dict, coord=Depends(_guard)):
 
 
 @router.get("/tasks/{task_id}/part")
-def task_part(task_id: str, check: int = 0, coord=Depends(_guard)):
+def task_part(task_id: str, check: int = 0, part: str | None = None, coord=Depends(_guard)):
     row = coord.store.get(task_id)
-    path = coord.store.part_path(row) if row is not None else None
+    media = "application/pdf"
+    if row is None:
+        path = None
+    elif part == "cache":
+        path, media = coord.store.cache_path(row), "application/json"
+    elif part is not None:
+        try:
+            prow = coord.store.extract_part_row(row, int(part))
+        except ValueError:
+            raise HTTPException(400, "part must be a number or cache") from None
+        path = coord.store.part_path(prow) if prow is not None else None
+    else:
+        path = coord.store.part_path(row)
     if path is None:
-        raise HTTPException(410, "the task's PDF part changed or is gone")
+        raise HTTPException(410, "the task's file changed or is gone")
     if check:
         return Response(status_code=204)
-    return FileResponse(path, media_type="application/pdf")
+    return FileResponse(path, media_type=media)
 
 
 class LeaderState(BaseModel):
