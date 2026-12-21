@@ -1,0 +1,7 @@
+# Copy to backend.hcl (git-ignored): terraform init -backend-config=backend.hcl
+# The state account is created once by hand (see ../../README.md) and is NOT managed here.
+resource_group_name  = "rg-stocksectors-tfstate"
+storage_account_name = "sttfstatestocksect01"
+container_name       = "tfstate"
+key                  = "batch.terraform.tfstate"
+use_azuread_auth     = true

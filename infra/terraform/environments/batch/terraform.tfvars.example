@@ -1,0 +1,25 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. No secrets belong here:
+# only ids, names and the PUBLIC half of an SSH key.
+
+subscription_id           = "00000000-0000-0000-0000-000000000000"
+storage_account_name      = "ststocksectorscin01"    # globally unique, lower-case
+servicebus_namespace_name = "sb-stocksectors-cin-01" # globally unique
+
+admin_ssh_public_key = "ssh-ed25519 AAAA... stocksectors-admin"
+
+# Leader + database in the primary region (2 vCPU each), one OCR worker per extra region.
+# Check quota first: az vm list-usage -l <region> -o table
+location         = "centralindia"
+leader_vm_size   = "Standard_D2s_v5"
+database_vm_size = "Standard_D2s_v5"
+worker_vm_size   = "Standard_D4s_v5"
+
+workers = {
+  "ocrvm-01" = { location = "southindia", short = "sin", address_space = "10.41.0.0/24" }
+  "ocrvm-02" = { location = "eastasia", short = "eas", address_space = "10.42.0.0/24" }
+}
+
+operator_principal_ids = []
+alert_emails           = []
+monthly_budget_amount  = 0
+budget_start_date      = "2027-01-01T00:00:00Z"
