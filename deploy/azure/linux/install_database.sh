@@ -148,4 +148,7 @@ if [[ $START -eq 1 ]]; then
   sleep 3
   systemctl --no-pager status stocksectors-api.service | head -5
 fi
+echo "==> automatic updates"
+bash "$APP/deploy/azure/linux/enable_auto_update.sh" database "$APP" --repo "$REPO" \
+  --storage-url "$STORAGE_URL" --servicebus "$SERVICEBUS" --leader-ips "$LEADER_IPS" --port "$PORT"
 echo "done: database VM at build $BUILD, API on $PRIVATE_IP:$PORT (leader only)"

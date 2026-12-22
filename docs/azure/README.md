@@ -27,6 +27,7 @@ Four Ubuntu 24.04 VMs in three regions (the free-trial limit is 4 vCPU per regio
 |---|---|
 | [DESIGN.md](DESIGN.md) | how remote OCR and the leader/database split work |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | first deployment after an approved `terraform apply` |
+| [AUTO_UPDATE.md](AUTO_UPDATE.md) | merge to main and the 4 VMs update themselves (CI-gated, database first, rollback) |
 | [MIGRATION.md](MIGRATION.md) | moving the database and data from the laptop to the database VM |
 | [OPERATIONS.md](OPERATIONS.md) | daily batch, monitoring, failures, safe shutdown, backups, cost |
 | [RETURN_TO_LAPTOP.md](RETURN_TO_LAPTOP.md) | bringing everything back to the laptop |

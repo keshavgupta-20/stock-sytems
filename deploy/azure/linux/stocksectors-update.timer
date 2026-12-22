@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for Stock Sectors updates every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

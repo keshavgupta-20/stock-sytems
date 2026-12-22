@@ -38,6 +38,10 @@ from . import db, filecheck, holds, locks, pipeline
 from .config import PROJECT_ROOT, get_config
 
 
+# NSE refused to open a session (e.g. a cloud VM): Screener only, NSE tried again after
+NSE_RETRY_SECONDS = 600
+
+
 class DownloadFailed(Exception):
     """All attempts failed (message says why)."""
 
@@ -561,6 +565,8 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
               "url": url or out.url or None})
         log(f"    {fy}: ON HOLD ({reason}) {detail}")
 
+    nse_down: str | None = None
+    nse_retry_at = 0.0
     for i, (c, todo) in enumerate(plan, 1):
         sym = c["SYMBOL"]
         if should_stop is not None and should_stop():
@@ -568,13 +574,30 @@ def fetch_reports(conn: sqlite3.Connection, symbols: set[str] | None = None,
             emit({"type": "stopped", "symbol": sym})
             log(f"Run stopped by you before {sym}; it is tried again by the next fetch.")
             break
-        if nse is None:
-            nse = far.NSE(delay=delay)
+        if nse is None and clock() >= nse_retry_at:
+            try:
+                nse = far.NSE(delay=delay)
+                nse_down = None
+            except Exception as e:   # NSE refuses this network (cloud IPs get 403)
+                nse_down = f"NSE not reachable from this machine ({e})"
+                nse_retry_at = clock() + NSE_RETRY_SECONDS
+                log(f"{nse_down}; Screener only, NSE tried again in "
+                    f"{NSE_RETRY_SECONDS // 60} min")
         log(f"[{i}/{len(companies)}] {sym}")
         emit({"type": "company", "symbol": sym, "i": i, "n": len(companies), "years": todo})
         now = datetime.now().isoformat(timespec="seconds")
         rows = {fy: {"symbol": sym, "company": c["NAME OF COMPANY"], "fy": fy,
                      "checked_at": now} for fy in todo}
+        if nse is None:   # no NSE session: straight to Screener (never stops the run)
+            for fy in todo:
+                nse_failed(c, fy, rows[fy], nse_down or "NSE not reachable", False, None)
+                manifest[(sym, fy)] = rows[fy]
+            save_manifest(manifest_path, manifest)
+            if failures and holds.pause_all():
+                result.stopped = True
+                log("Stopping at the first failure (holds.pause_all is true).")
+                break
+            continue
         try:
             reports = far.pick_reports(list_reports(nse, sym, sleep=sleep, log=log, ask=ask,
                                                     clock=clock))

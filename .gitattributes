@@ -1,0 +1,5 @@
+# files run on the Linux VMs must keep LF line endings, whatever the checkout machine
+*.sh       text eol=lf
+*.service  text eol=lf
+*.timer    text eol=lf
+*.tftpl    text eol=lf

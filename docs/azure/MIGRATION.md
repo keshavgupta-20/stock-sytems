@@ -43,8 +43,8 @@ sudo systemctl start stocksectors-api
 ```
 
 Both checks must print "identical" (exit code 0). The first start migrates the schema to
-version 5 if needed (adds `ocr_tasks`, `processing_runs`, `processing_run_events`; existing
-tables untouched).
+version 6 if needed (adds `ocr_tasks` with its `job_json` column, `processing_runs`,
+`processing_run_events`; existing tables untouched).
 
 ## After the move
 

@@ -36,7 +36,7 @@ BASE=/opt/stocksectors
 APP=$BASE/app
 VENV=$BASE/venv
 ETC=/etc/stocksectors
-SCRATCH=/var/tmp/stocksectors-ocr
+SCRATCH=/var/lib/stocksectors-ocr
 USER_NAME=stockocr
 
 echo "==> packages"
@@ -109,9 +109,13 @@ if ! sudo -u "$USER_NAME" env $(grep -v '^#' $ETC/worker.env | xargs) \
 fi
 
 if [[ $START -eq 1 ]]; then
-  systemctl enable --now stocksectors-ocr-worker.service
+  systemctl enable stocksectors-ocr-worker.service
+  systemctl restart stocksectors-ocr-worker.service      # an update must load the new code
   systemctl --no-pager status stocksectors-ocr-worker.service | head -5
 else
   systemctl enable stocksectors-ocr-worker.service
 fi
+echo "==> automatic updates"
+bash "$APP/deploy/azure/linux/enable_auto_update.sh" worker "$APP" --repo "$REPO" \
+  --storage-url "$STORAGE_URL" --servicebus "$SERVICEBUS" --concurrency "$CONCURRENCY"
 echo "done: worker $WORKER_ID at build $BUILD"

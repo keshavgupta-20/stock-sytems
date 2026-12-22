@@ -1,0 +1,10 @@
+[Unit]
+Description=Stock Sectors automatic update (new commit on main whose GitHub checks passed)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stocksectors-auto-update
+# an install builds the UI and installs packages: give it time
+TimeoutStartSec=45min

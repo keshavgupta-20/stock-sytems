@@ -258,3 +258,22 @@ def test_years_already_asked_on_screener_stay_on_hold(conn, cfg, equity_list):
     run(conn, nse, scr, {"INDOFARM"})
     assert nse.s.api_calls == 0 and scr.pages == []
     assert holds.has_open_hold(conn, "INDOFARM", "FY25")
+
+
+def test_nse_refusing_the_session_goes_to_screener_without_failing_the_run(
+        conn, cfg, equity_list, good_pdf, monkeypatch):
+    """A cloud VM gets 403 from www.nseindia.com before any report list (Azure): the run
+    must not crash; every company goes to Screener, NSE is not retried for each one."""
+    import fetch_annual_reports as far
+    calls = []
+
+    def refused(*a, **k):
+        calls.append(1)
+        raise RuntimeError("403 Client Error: Forbidden for url: https://www.nseindia.com/")
+    monkeypatch.setattr(far, "NSE", refused)
+    add_company(conn, "INDOFARM")
+    scr = FakeScreener({"FY26": URL26}, files=[ScrResponse(200, good_pdf)])
+    r, events = run(conn, None, scr, {"INDOFARM"})
+    assert calls == [1] and r.counts["downloaded_from_screener"] == 1
+    h = conn.execute("SELECT * FROM holds WHERE fy = 'FY25'").fetchone()
+    assert h["reason"] == "download_failed" and "NSE not reachable" in h["detail"]

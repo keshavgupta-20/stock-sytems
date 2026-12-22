@@ -115,4 +115,7 @@ if [[ $START -eq 1 ]]; then
   sleep 3
   systemctl --no-pager status stocksectors-ui.service stocksectors-leader.service | grep -E "●|Active"
 fi
+echo "==> automatic updates"
+bash "$APP/deploy/azure/linux/enable_auto_update.sh" leader "$APP" --repo "$REPO" \
+  --storage-url "$STORAGE_URL" --servicebus "$SERVICEBUS" --database-api "$DB_API"
 echo "done: leader $LEADER_ID at build $BUILD"

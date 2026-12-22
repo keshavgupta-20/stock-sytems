@@ -22,7 +22,9 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
-ReadWritePaths=/var/tmp/stocksectors-ocr
+# not under /var/tmp: PrivateTmp gives the service its own empty /var/tmp, so a
+# scratch folder there does not exist inside the sandbox (exit 226/NAMESPACE)
+ReadWritePaths=/var/lib/stocksectors-ocr
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
