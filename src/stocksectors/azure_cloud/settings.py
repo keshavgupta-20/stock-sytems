@@ -99,3 +99,12 @@ def load() -> AzureSettings:
 def from_env() -> AzureSettings:
     """Worker settings: environment variables only (no config.yaml needed)."""
     return _with_env({"enabled": True})
+
+
+def quiet_azure_logs() -> None:
+    """The Azure SDK logs every HTTP request and AMQP state change at INFO, which buries
+    the worker's and leader's own messages. AZURE_LOG_LEVEL=INFO brings them back."""
+    import logging
+    import os
+    logging.getLogger("azure").setLevel(os.environ.get("AZURE_LOG_LEVEL", "WARNING").upper())
+

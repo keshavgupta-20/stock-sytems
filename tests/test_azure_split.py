@@ -73,6 +73,9 @@ def test_database_records_tasks_and_leader_runs_the_queues(split):
     st = az.db_coord.status()
     assert st["role"] == "database" and st["leader"]["leader_id"] == "leader-test"
     assert st["leader"]["healthy"] and st["last_pump"] == az.leader.last_pump
+    # `stocksectors ocr status` is a separate process: a fresh coordinator sees it too
+    fresh = Coordinator(az.db_coord.settings, blobs=az.blobs, bus=None, role="database")
+    assert fresh.status()["leader"]["leader_id"] == "leader-test"
 
 
 def test_leader_cancels_a_task_whose_pdf_changed(split):

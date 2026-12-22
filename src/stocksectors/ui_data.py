@@ -135,7 +135,8 @@ def company_revenue(conn: sqlite3.Connection, company_id: int) -> pd.DataFrame:
     return pd.DataFrame([{"fy": fy, "revenue_cr": s["value"],
                           "growth_pct": detail.get(fy, {}).get("growth"),
                           "mixed_source": detail.get(fy, {}).get("mixed_source", False),
-                          "source_report_fy": s["source_report_fy"], "page": s["page"]}
+                          "source_report_fy": s["source_report_fy"], "page": s["page"],
+                          "source": s["source"], "basis": s["basis"]}
                          for fy, s in sources.items()])
 
 

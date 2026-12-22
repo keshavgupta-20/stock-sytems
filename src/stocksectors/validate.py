@@ -45,6 +45,10 @@ class ValidationResult:
     ocr_pages: int = 0          # pages whose text came from OCR
     ocr_quality: float | None = None   # average OCR score of those pages (0-1)
     ocr_error: str = ""
+    # "report", or "screener": no statement of profit and loss in the report (not even
+    # after OCR), total revenue taken from Screener (screener_pnl_<FY>.json)
+    pnl_source: str = "report"
+    screener_note: str = ""
 
     @property
     def ok(self) -> bool:
@@ -330,7 +334,10 @@ def validate_report(conn: sqlite3.Connection, symbol: str, fy: str,
         fail(Failure("wrong_report", f"no '{y2 - 1}-{y2 % 100:02d}' on the first "
                                      f"{YEAR_PAGES} pages{hint}"))
 
-    # V5 has financial statements
+    # V5 has financial statements; when neither the text nor OCR has the statement of
+    # profit and loss, total revenue comes from Screener (if it has the year)
+    if not pnl and _screener_fallback(symbol, fy, paths, result):
+        return result
     if not pnl:
         why = _why_unreadable(texts, cfg.extract.min_chars_per_page)
         if why:
@@ -340,4 +347,29 @@ def validate_report(conn: sqlite3.Connection, symbol: str, fy: str,
         else:
             fail(Failure("no_financials", "no statement of profit and loss found (only a "
                                           "notice or a part of the report?)"))
+        if result.screener_note:
+            last = result.failures[-1]
+            last.detail += f"; Screener: {result.screener_note}"
     return result
+
+
+def _screener_fallback(symbol: str, fy: str, paths: list[Path],
+                       result: ValidationResult) -> bool:
+    """True when Screener supplied total revenue for a report without a statement of
+    profit and loss. Only after OCR had its chance (OCR on and working, no OCR error),
+    and only when every other check passed: a wrong or incomplete report stays on hold."""
+    from . import screener_pnl
+    if not getattr(get_config().validate, "screener_pnl_fallback", False) or result.failures:
+        return False
+    if not (ocr.enabled() and ocr.available()) or result.ocr_error:
+        result.screener_note = "not tried (OCR did not run, so the P&L may still be readable)"
+        return False
+    try:
+        rec = screener_pnl.get(symbol, fy, paths)
+    except Exception as e:  # no figure on Screener, network trouble: the hold says why
+        result.screener_note = str(e) or e.__class__.__name__
+        return False
+    result.pnl_source = "screener"
+    result.screener_note = (f"total revenue {rec['total_revenue_cr']:,.2f} cr "
+                            f"({rec['basis']}) from Screener")
+    return True

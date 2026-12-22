@@ -83,7 +83,7 @@ export default function Company() {
             <>
               <VBars rows={[...d.revenue].sort((a, b) => a.fy.localeCompare(b.fy)).map((r) => ({ label: r.fy, value: r.revenue_cr, sub: r.growth_pct }))} />
               <div className="small muted">
-                {d.revenue.filter((r) => r.source_report_fy && r.page != null).map((r) => `${r.fy}: ${r.source_report_fy} report p. ${r.page}`).join(" · ")}
+                {d.revenue.filter((r) => r.source === "screener" || (r.source_report_fy && r.page != null)).map((r) => (r.source === "screener" ? `${r.fy}: Screener (${r.basis}; no P&L in the ${r.source_report_fy} report)` : `${r.fy}: ${r.source_report_fy} report p. ${r.page}`)).join(" · ")}
                 {d.revenue.some((r) => r.mixed_source) && " · growth uses figures from two reports"}
               </div>
             </>

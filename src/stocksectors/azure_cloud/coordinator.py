@@ -271,8 +271,10 @@ class Coordinator:
         """Apply one notification. Raises ContractError for one that must be dead-lettered,
         other exceptions for a transient failure (the message is retried)."""
         row = self.store.get(n.task_id)
-        if row is None:
-            raise c.ContractError(f"unknown task {n.task_id}")
+        if row is None:     # applied and forgotten, or a copy dropped after the original
+            log.info("notification for task %s dropped: no such task (already settled)",
+                     n.task_id)
+            return
         if row["idempotency_key"] != n.idempotency_key:
             raise c.ContractError(f"task {n.task_id}: idempotency key does not match")
         if row["status"] in TERMINAL:
@@ -387,15 +389,24 @@ class Coordinator:
 
     # ---------------------------------------------------------------- one report
     def report_ready(self, company_id: int, fy: str) -> bool:
-        """No OCR task of this report is still queued or being read."""
+        """No OCR task of this report is still queued or being read, or a queued extract
+        job is only a copy of one already completed (planned again by an older build)."""
         conn = self._conn()
         try:
-            return conn.execute(
-                "SELECT 1 FROM ocr_tasks WHERE company_id = ? AND fiscal_year = ? AND status IN "
-                f"({','.join('?' * len(ACTIVE))}) LIMIT 1", (company_id, fy, *ACTIVE)
-            ).fetchone() is None
+            rows = conn.execute(
+                "SELECT status, mode, job_json FROM ocr_tasks WHERE company_id = ? AND "
+                f"fiscal_year = ? AND status IN ({','.join('?' * (len(ACTIVE) + 1))})",
+                (company_id, fy, "completed", *ACTIVE)).fetchall()
         finally:
             conn.close()
+        active = [r for r in rows if r["status"] in ACTIVE]
+        if not active:
+            return True
+        done = {c.job_digest(json.loads(r["job_json"])) for r in rows
+                if r["status"] == "completed" and r["mode"] == c.EXTRACT and r["job_json"]}
+        return bool(done) and all(r["mode"] == c.EXTRACT and r["job_json"] and
+                                  c.job_digest(json.loads(r["job_json"])) in done
+                                  for r in active)
 
     def execute(self, symbol: str, fy: str, paths: list[Path], plan,
                 wait_seconds: float) -> tuple[dict[int, tuple[str, str]], set[int]]:
@@ -463,14 +474,45 @@ class Coordinator:
             raise OcrPending("a worker result did not match its task; sent again")
         return result
 
-    def forget_extract_jobs(self, company_id: int, fy: str) -> int:
-        """Delete the report's settled extract jobs (applied, or made by older code)."""
+    def find_extract_job(self, company_id: int, fy: str, job: dict) -> sqlite3.Row | None:
+        """An extract job already recorded for this report with the same inputs, whatever
+        its key (rows planned by an older build have another key): a completed one first,
+        else one still queued or running. None: there is none."""
+        want = c.job_digest(job)
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT t.*, co.symbol FROM ocr_tasks t JOIN companies co ON co.id = t.company_id "
+                "WHERE t.company_id = ? AND t.fiscal_year = ? AND t.mode = ? AND t.status IN "
+                f"({','.join('?' * (len(ACTIVE) + 1))}) ORDER BY t.created_at",
+                (company_id, fy, c.EXTRACT, "completed", *ACTIVE)).fetchall()
+        finally:
+            conn.close()
+        same = [r for r in rows if r["job_json"]
+                and c.job_digest(json.loads(r["job_json"])) == want]
+        return next((r for r in same if r["status"] == "completed"), None) or \
+            next(iter(same), None)
+
+    def forget_extract_jobs(self, company_id: int, fy: str, job: dict | None = None) -> int:
+        """Delete the report's settled extract jobs (applied, or made by older code) and,
+        with ``job`` (the one just applied), its copies still queued: a worker that still
+        gets one sends a result nobody waits for, which is dropped."""
         conn = self._conn()
         try:
             n = conn.execute(
                 "DELETE FROM ocr_tasks WHERE company_id = ? AND fiscal_year = ? AND mode = ? "
                 f"AND status IN ({','.join('?' * len(TERMINAL))})",
                 (company_id, fy, c.EXTRACT, *TERMINAL)).rowcount
+            if job is not None:
+                want = c.job_digest(job)
+                copies = [r["task_id"] for r in conn.execute(
+                    "SELECT task_id, job_json FROM ocr_tasks WHERE company_id = ? AND "
+                    f"fiscal_year = ? AND mode = ? AND status IN ({','.join('?' * len(ACTIVE))})",
+                    (company_id, fy, c.EXTRACT, *ACTIVE))
+                    if r["job_json"] and c.job_digest(json.loads(r["job_json"])) == want]
+                for task_id in copies:
+                    conn.execute("DELETE FROM ocr_tasks WHERE task_id = ?", (task_id,))
+                n += len(copies)
             conn.commit()
             return n
         finally:
@@ -585,7 +627,7 @@ class Coordinator:
         planned = sum(pages.values()) - pages["cancelled"]
         last_pump, last_error, leader = self.last_pump, self.last_error, None
         if self.role == "database":    # the queue side runs on the leader VM
-            leader = dict(self.leader_state or {})
+            leader = dict(self.leader_state or self._saved_leader_state() or {})
             if leader:
                 leader["age_seconds"] = round(time.time() - leader.pop("received"))
                 leader["healthy"] = leader["age_seconds"] <= float(
@@ -626,11 +668,32 @@ class Coordinator:
         """Status sent by the leader VM every few seconds (role database)."""
         keep = ("leader_id", "build", "last_pump", "last_error", "published", "dispatched")
         self.leader_state = {**{k: state.get(k) for k in keep}, "received": time.time()}
+        # also on disk: `stocksectors ocr status` runs in its own process, not the API's
+        try:
+            f = _leader_state_file()
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.leader_state), encoding="utf-8")
+            tmp.replace(f)
+        except OSError as e:
+            log.debug("leader state not saved: %s", e)
+
+    @staticmethod
+    def _saved_leader_state() -> dict | None:
+        try:
+            state = json.loads(_leader_state_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return state if isinstance(state, dict) and "received" in state else None
 
     def stop_background(self) -> None:
         self._bg_stop.set()
         if self._bg is not None:
             self._bg.join(timeout=10)
+
+
+def _leader_state_file() -> Path:
+    """Last status the leader VM sent (database VM), next to the database."""
+    return Path(get_config().paths.db).parent / "ocr_leader_state.json"
 
 
 _instance: Coordinator | None = None

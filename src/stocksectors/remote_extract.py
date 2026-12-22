@@ -165,9 +165,13 @@ def run(conn: sqlite3.Connection, company: sqlite3.Row, fy: str, paths: list[Pat
     from .azure_cloud import coordinator
     coord = coordinator.get()
     task = build_task(conn, company, fy, paths, force_checks, coord.settings.reports_container)
-    coord.submit(company["id"], [task], paths)
-    row = coord.wait([task.idempotency_key], ocr.remote_wait_seconds(),
-                     noun="extraction jobs")[0]
+    # the same job may be recorded already, also under an older key (planned before an
+    # update of the app): its result is used, the report is not sent again
+    same = coord.find_extract_job(company["id"], fy, task.job)
+    key = same["idempotency_key"] if same is not None else task.idempotency_key
+    if same is None:
+        coord.submit(company["id"], [task], paths)
+    row = coord.wait([key], ocr.remote_wait_seconds(), noun="extraction jobs")[0]
     symbol = company["symbol"]
     if row["status"] != "completed":       # dead_letter / cancelled: gave up for good
         coord.forget(task_id=row["task_id"])   # resume plans a fresh job
@@ -178,7 +182,8 @@ def run(conn: sqlite3.Connection, company: sqlite3.Row, fy: str, paths: list[Pat
     result = coord.read_result(row)
     outcome = dict(result.outcome or {})
     apply(conn, company, fy, outcome)
-    coord.forget_extract_jobs(company["id"], fy)   # applied; files and stage now hold it
+    # applied (files and stage now hold it): drop its rows and any queued copy
+    coord.forget_extract_jobs(company["id"], fy, task.job)
     log.info("%s %s extracted by %s: %s", symbol, fy, result.worker_id, outcome.get("kind"))
     return outcome
 

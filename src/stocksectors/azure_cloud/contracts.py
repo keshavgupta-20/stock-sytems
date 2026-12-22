@@ -47,12 +47,17 @@ class PageRef:
     global_page_index: int
 
 
+# left out of an extract job's identity: the OCR cache sent along to save work, and the
+# app build that planned it (an update of the VMs must not send every queued or finished
+# report to the workers again; re-extract a report by hand to use newer code)
+JOB_NOT_IDENTITY = ("cache", "build")
+
+
 def job_digest(job: dict | None) -> str:
-    """sha256 of an extract job's inputs. ``cache`` (the OCR cache sent along to save
-    work) is left out: it changes nothing in the outcome."""
+    """sha256 of an extract job's inputs (without JOB_NOT_IDENTITY)."""
     if not job:
         return ""
-    ident = {k: v for k, v in job.items() if k != "cache"}
+    ident = {k: v for k, v in job.items() if k not in JOB_NOT_IDENTITY}
     return hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(",", ":"))
                           .encode()).hexdigest()
 

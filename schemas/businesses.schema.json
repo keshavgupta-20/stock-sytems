@@ -42,6 +42,13 @@
         "null"
       ]
     },
+    "total_revenue_source": {
+      "description": "screener: the report has no statement of profit and loss; totals copied from the pages file's SCREENER_PNL line (pages null)",
+      "enum": [
+        "report",
+        "screener"
+      ]
+    },
     "basis": {
       "enum": [
         "consolidated",

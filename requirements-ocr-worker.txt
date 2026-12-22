@@ -8,6 +8,7 @@ PyMuPDF==2.2          # OCR through page.get_textpage_ocr + layout text (same co
 numpy>=1.26           # imported by stocksectors.extract (layout text)
 PyYAML>=6.0           # imported by stocksectors.config / extract
 rapidfuzz>=3.9        # imported by stocksectors.validate (report checks V1-V6)
+requests>=2.31        # check V5's Screener P&L fallback (stocksectors.screener_pnl)
 azure-identity==1.27.1
 azure-storage-blob==12.31.1
 azure-servicebus==7.15.0

@@ -165,11 +165,15 @@ class Screener:
 
     def company_page(self, symbol: str) -> str | None:
         """HTML of the company page, None if Screener has no such company."""
+        return self.page(f"/company/{symbol}/")
+
+    def page(self, path: str) -> str | None:
+        """HTML of a Screener page (path like /company/TCS/consolidated/), None on 404."""
         last = None
         for attempt in range(1, 4):
             self._pause()
             try:
-                r = self.s.get(f"{self.base}/company/{symbol}/", timeout=60)
+                r = self.s.get(f"{self.base}{path}", timeout=60)
                 if r.status_code == 404:
                     return None
                 if r.status_code == 200 and "<html" in r.text[:2000].lower():

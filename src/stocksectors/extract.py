@@ -1056,11 +1056,14 @@ def is_scanned(texts: list[str], min_chars: int) -> bool:
 
 
 def render_pages_file(symbol: str, company: str, fy: str, source: str, total: int,
-                      chosen: list[int], texts: list[str], labels: list[str]) -> str:
-    """The pages_<FY>.txt content (1-based page numbers)."""
+                      chosen: list[int], texts: list[str], labels: list[str],
+                      extra_head: list[str] | None = None) -> str:
+    """The pages_<FY>.txt content (1-based page numbers). ``extra_head``: more "# ..."
+    header lines (the Screener total revenue when the report has no P&L)."""
     head = [f"# SYMBOL: {symbol}", f"# COMPANY: {company}", f"# FISCAL_YEAR: {fy}",
             f"# SOURCE: {source} (total pages: {total})",
-            f"# PAGES_INCLUDED: {', '.join(str(i + 1) for i in chosen)}", ""]
+            f"# PAGES_INCLUDED: {', '.join(str(i + 1) for i in chosen)}",
+            *(extra_head or []), ""]
     body = []
     for i in chosen:
         label = f" ({labels[i]})" if labels[i] else ""
@@ -1235,8 +1238,13 @@ def extract_company(conn: sqlite3.Connection, symbol: str, fy: str, force: bool 
     plan = plan_pages(ai_texts, cfg.extract.max_pages, cfg.extract.max_tokens)
     chosen = plan.chosen
     source = report_path if len(paths) == 1 else ", ".join(cfg.rel(p) for p in paths)
+    # check V5 found no statement of profit and loss and took total revenue from Screener
+    from . import screener_pnl
+    screener = screener_pnl.load(company["symbol"], fy, paths)
+    extra = screener_pnl.header_lines(screener) if screener else None
     out.write_text(render_pages_file(company["symbol"], company["name"], fy, source,
-                                     len(plain), chosen, plan.texts, labels), encoding="utf-8")
+                                     len(plain), chosen, plan.texts, labels, extra),
+                   encoding="utf-8")
     write_selection_log(folder / f"selection_{fy}.csv", plan.log)
     tokens = sum(estimate_tokens(plan.texts[i]) for i in chosen)
     ocr_note = ""
@@ -1245,6 +1253,8 @@ def extract_company(conn: sqlite3.Connection, symbol: str, fy: str, force: bool 
         from . import ocr
         q = sum(ocr.quality(plain[i]) for i in used) / len(used)
         ocr_note = f"; {len(used)} read by OCR (quality {q:.0%})"
+    if screener:
+        ocr_note += "; no P&L in the report, total revenue from Screener"
     db.set_stage(conn, company["id"], fy, "extracted",
                  f"{len(chosen)} pages, ~{tokens} tokens{ocr_note}", report_path)
     return "extracted"

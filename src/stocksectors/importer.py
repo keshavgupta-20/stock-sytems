@@ -15,7 +15,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 from rapidfuzz import fuzz
 
-from . import db, shares, taxonomy
+from . import db, screener_pnl, shares, taxonomy
 from .config import SCHEMA_PATH, fy_end_date, fy_shift, get_config
 from .extract import page_texts, pages_included
 
@@ -361,17 +361,37 @@ def _check_reconciled(share_list: list[float | None], cover: float, total: float
 
 
 # ------------------------------------------------------------------ steps 4-6
+def _screener_totals(symbol: str, fy: str, data: dict, pages_file: Path) -> dict:
+    """Total revenue for a report without a statement of profit and loss: accepted only
+    when the pages file says so and the figures match screener_pnl_<FY>.json."""
+    head = pages_file.read_text(encoding="utf-8")[:3000] if pages_file.exists() else ""
+    if "# TOTAL_REVENUE_SOURCE: screener" not in head:
+        raise ImportFailed(f"total_revenue_source is screener, but pages_{fy}.txt does not say "
+                           "the report has no P&L: take total revenue from the report's pages")
+    rec = screener_pnl.load(symbol, fy)
+    total, prev = data.get("total_revenue_cr"), data.get("total_revenue_prev_cr")
+    problem = screener_pnl.check_copied(rec, fy, total, prev)
+    if problem:
+        raise ImportFailed(f"total revenue from Screener: {problem}")
+    return {"total": float(total), "total_prev": float(prev) if prev is not None else None,
+            "record": rec}
+
+
 def _write_financials(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
-                      total: float | None, total_prev: float | None) -> None:
-    basis = data.get("basis", "consolidated")
+                      total: float | None, total_prev: float | None,
+                      screener: dict | None = None) -> None:
+    """``screener``: the screener_pnl_<FY>.json record when total revenue came from it."""
+    basis = screener["basis"] if screener else data.get("basis", "consolidated")
+    source = ("screener" if screener else
+              "owner" if data.get("source") == "owner" else "annual_report")
     conn.execute("DELETE FROM company_financials WHERE company_id = ? AND source_report_fy = ?",
                  (company_id, fy))
     for year, value, page in ((fy, total, data.get("total_revenue_page")),
                               (fy_shift(fy, -1), total_prev, data.get("total_revenue_prev_page"))):
         if value is not None:
             conn.execute("INSERT INTO company_financials VALUES (?,?,?,?,?,?,?)",
-                         (company_id, year, fy, basis, value, page,
-                          "owner" if data.get("source") == "owner" else "annual_report"))
+                         (company_id, year, fy, basis, value, None if screener else page,
+                          source))
 
 
 def change_alerts(conn: sqlite3.Connection, company_id: int, fy: str) -> list[str]:
@@ -504,10 +524,17 @@ def _write_links(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
                                "all revenue figures dropped")
     w = result.warnings
     keep = _keep_owner if owner else _keep
-    total = keep(data.get("total_revenue_cr"), data.get("total_revenue_page"), included,
-                 "total", w)
-    total_prev = keep(data.get("total_revenue_prev_cr"), data.get("total_revenue_prev_page"),
-                      included, "total previous year", w)
+    screener = None
+    if data.get("total_revenue_source") == "screener" and not owner:
+        # no P&L in the report: total revenue was copied from screener_pnl_<FY>.json
+        screener = _screener_totals(symbol, fy, data, pages_file)
+        total, total_prev = screener["total"], screener["total_prev"]
+    else:
+        total = keep(data.get("total_revenue_cr"), data.get("total_revenue_page"), included,
+                     "total", w)
+        total_prev = keep(data.get("total_revenue_prev_cr"),
+                          data.get("total_revenue_prev_page"), included,
+                          "total previous year", w)
     consolidated = data.get("basis", "consolidated") == "consolidated"
     resolver = _Resolver(conn, company_id, fy, result, owner=owner)
     unclassified = db.unclassified_id(conn) or db.ensure_unclassified(conn)
@@ -626,7 +653,8 @@ def _write_links(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
         (company_id, fy, cover if total else None, sum(known) if known else None,
          ",".join(company_flags) or None, ", ".join(tables) or None,
          json.dumps(data["checks"]) if data.get("checks") else None))
-    _write_financials(conn, company_id, fy, data, total, total_prev)
+    _write_financials(conn, company_id, fy, data, total, total_prev,
+                      screener["record"] if screener else None)
     result.businesses = len(rows)
     if resolver.nodes_created:
         w.append("nodes created from the owner's sectors: " + "; ".join(resolver.nodes_created))

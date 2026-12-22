@@ -90,6 +90,14 @@ This file instructs you when the user says "Process the queue" or
    revenue_prev_page. If it is not printed, set revenue_prev_cr null and say
    why in revenue_prev_note. Current-year total goes in total_revenue_cr and
    total_revenue_page. Revenue only; never profit for these fields.
+   - If the pages file header has "# TOTAL_REVENUE_SOURCE: screener", the report
+     has no statement of profit and loss (not even after OCR). Copy the two
+     figures on its "# SCREENER_PNL:" line into total_revenue_cr and
+     total_revenue_prev_cr (null when it says "not on Screener"), set
+     total_revenue_page and total_revenue_prev_page to null and set
+     "total_revenue_source": "screener". The importer checks them against
+     data/<SYMBOL>/screener_pnl_<FY>.json. Business figures still come only
+     from the report's pages. Without that header line, never use this field.
 6. Check before writing:
    - coverage = sum of business revenue / total revenue. If coverage is
      below 90%, search again: run `python cli.py pages <SYMBOL> <FY> --find

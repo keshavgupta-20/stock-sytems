@@ -36,8 +36,9 @@ def revenue_sources(conn: sqlite3.Connection, company_id: int) -> dict[str, dict
     for y in _years():
         r = rows.get((y, y)) or rows.get((y, fy_shift(y, 1)))
         out[y] = ({"value": r["total_revenue_cr"], "source_report_fy": r["source_report_fy"],
-                   "page": r["page"]} if r else {"value": None, "source_report_fy": None,
-                                                 "page": None})
+                   "page": r["page"], "source": r["revenue_source"], "basis": r["basis"]}
+                  if r else {"value": None, "source_report_fy": None, "page": None,
+                             "source": None, "basis": None})
     return out
 
 

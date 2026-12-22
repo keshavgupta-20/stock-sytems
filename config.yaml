@@ -52,6 +52,8 @@ validate:                      # Module 11: checks on the PDF before extracting
   min_pages_sme: 30
   min_ratio_vs_other_year: 0.5
   min_text_pages_share: 0.7
+  screener_pnl_fallback: true  # no P&L in the report (not even after OCR) -> total revenue
+                               # from Screener (screener_pnl_<FY>.json) instead of a hold
 upload:                        # reports added by hand in the web UI
   max_files: 10                #   files per upload (parts of one report)
   max_mb: 150                  #   per file; larger uploads are refused (413)

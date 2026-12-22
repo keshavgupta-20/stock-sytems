@@ -266,3 +266,37 @@ def test_extract_job_key_ignores_the_cache_and_tracks_inputs(rx):
     assert "cache" in t2.job and "paths" not in t2.job["config"]
     assert c.OcrTask.from_json(t2.to_json()).job == t2.job
     shutil.rmtree(rx.cfg.paths.data / SYMBOL)
+
+
+@needs_tesseract
+def test_an_app_update_does_not_send_finished_reports_again(rx, monkeypatch):
+    """The VMs updated while reports were queued: jobs planned by the older build are the
+    same jobs. A finished one is applied (not sent again), and a copy queued by the bug
+    this fixes is dropped with it."""
+    from stocksectors import remote_extract
+    make_report(rx.cfg.paths.data / SYMBOL / f"annual_report_{FY}.pdf")
+    monkeypatch.setattr(remote_extract, "app_build", lambda: "old-build")
+    assert holds.check_and_extract(rx.conn, SYMBOL, FY) == "ocr_pending"
+    rx.worker.run(once=True)
+    rx.coord.pump()
+    assert [r["status"] for r in _rows(rx.conn)] == ["completed"]
+
+    # the copy an older version of this code queued after the update (other key)
+    old = dict(_rows(rx.conn)[0])
+    job = json.loads(old["job_json"])
+    job["build"] = "new-build"
+    rx.conn.execute(
+        "INSERT INTO ocr_tasks (task_id, idempotency_key, company_id, fiscal_year, "
+        "report_fingerprint, source_sha256, source_blob, part_index, mode, language, dpi, "
+        "pages_json, page_count, ocr_profile_version, status, created_at, updated_at, "
+        "job_json) SELECT 'copy', 'copy-key', company_id, fiscal_year, report_fingerprint, "
+        "source_sha256, source_blob, part_index, mode, language, dpi, pages_json, page_count, "
+        "ocr_profile_version, 'published', created_at, updated_at, ? FROM ocr_tasks "
+        "WHERE task_id = ?", (json.dumps(job, sort_keys=True), old["task_id"]))
+    rx.conn.commit()
+
+    monkeypatch.setattr(remote_extract, "app_build", lambda: "new-build")
+    assert holds.drain_ocr_pending(rx.conn, max_seconds=30) == [(SYMBOL, FY, "extracted")]
+    assert _rows(rx.conn) == []                   # applied, and the queued copy dropped
+    assert (rx.cfg.paths.data / SYMBOL / f"pages_{FY}.txt").exists()
+

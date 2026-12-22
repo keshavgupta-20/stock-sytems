@@ -477,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(threadName)s %(name)s: %(message)s")
+    settings_mod.quiet_azure_logs()
     if args.emulator:
         os.environ["STOCKSECTORS_AZURE_EMULATOR_DIR"] = args.emulator
     settings = settings_mod.from_env()

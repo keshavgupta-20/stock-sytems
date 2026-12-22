@@ -26,6 +26,7 @@ def cfg(tmp_path: Path):
     """Active config pointing at a temporary project folder."""
     c = config.make_config(root=tmp_path, overrides={"cleanup": {"auto_after_import": False},
                                                        "download": {"screener_fallback": False},
+                                                       "validate": {"screener_pnl_fallback": False},
                                                        # tests turn OCR on themselves (test_ocr.py)
                                                        "ocr": {"enabled": False}})
     c.paths.data.mkdir(parents=True, exist_ok=True)

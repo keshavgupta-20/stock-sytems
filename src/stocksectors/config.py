@@ -41,7 +41,10 @@ DEFAULTS: dict[str, Any] = {
     "download": {"retries": 3, "backoff_seconds": [10, 60, 300], "ask_after_seconds": 70,
                  "screener_fallback": True, "screener_delay": 4},
     "validate": {"min_pages_main": 60, "min_pages_sme": 30, "min_ratio_vs_other_year": 0.5,
-                 "min_text_pages_share": 0.7},
+                 "min_text_pages_share": 0.7,
+                 # no statement of profit and loss, not even after OCR: total revenue
+                 # from the company's Screener page instead of a hold
+                 "screener_pnl_fallback": True},
     "holds": {"pause_all": False, "hold_on_unreconciled": True},
     "upload": {"max_files": 10, "max_mb": 150},   # reports added by hand in the web UI
     # scanned pages are read with Tesseract (tessdata "" = find the usual install folder)

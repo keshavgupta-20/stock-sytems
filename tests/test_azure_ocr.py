@@ -303,7 +303,9 @@ def test_duplicate_and_unknown_notifications(az):
     assert az.coord.dispatch_results() == 3
     assert az.conn.execute("SELECT status FROM ocr_tasks WHERE task_id = ?",
                            (row["task_id"],)).fetchone()[0] == "completed"
-    assert az.bus.depth(az.settings.ocr_results_queue)["dead"] == 2   # unknown + malformed
+    # an unknown task (applied and forgotten, or a dropped copy) is acknowledged quietly;
+    # only the malformed message is dead-lettered
+    assert az.bus.depth(az.settings.ocr_results_queue)["dead"] == 1
 
 
 def test_invalid_result_is_rejected_then_dead_lettered(az):
