@@ -28,6 +28,9 @@ from stocksectors.azure_cloud.service_bus import DirectoryBus
 from stocksectors.azure_cloud.task_store import HttpTaskStore
 from stocksectors.ocr_worker import ExtractJobFailed, Worker, WorkerConfig
 
+# the worker refuses OCR work without Tesseract's English data, as on a real worker VM
+needs_tesseract = pytest.mark.skipif(not ocr.tessdata_dir(), reason="Tesseract is not installed")
+
 SYMBOL, FY = "INDOFARM", "FY26"
 NAME = "Indo Farm Equipment Limited"
 PAGES = [
@@ -100,6 +103,7 @@ def _stage(conn):
     return row["stage"], row["message"], row["report_path"]
 
 
+@needs_tesseract
 def test_worker_extraction_matches_local_extraction(rx):
     make_report(rx.cfg.paths.data / SYMBOL / f"annual_report_{FY}.pdf")
     # database VM: one job for the whole report, a machine stage (never a hold)
@@ -129,6 +133,7 @@ def test_worker_extraction_matches_local_extraction(rx):
     assert _stage(rx.conn) == remote_stage
 
 
+@needs_tesseract
 def test_failed_checks_become_the_same_hold(rx):
     pages = [FILLER] * 3                          # no company name, no year, no P&L
     make_report(rx.cfg.paths.data / SYMBOL / f"annual_report_{FY}.pdf", pages)
@@ -148,6 +153,7 @@ def test_failed_checks_become_the_same_hold(rx):
         assert remote[key] == local[key], key
 
 
+@needs_tesseract
 def test_extraction_that_keeps_failing_becomes_an_owner_hold(rx):
     make_report(rx.cfg.paths.data / SYMBOL / f"annual_report_{FY}.pdf")
 
@@ -172,6 +178,7 @@ def test_extraction_that_keeps_failing_becomes_an_owner_hold(rx):
     assert [r["status"] for r in _rows(rx.conn)] == ["published"]   # a fresh job
 
 
+@needs_tesseract
 def test_split_roles_multi_part_report_and_ocr_cache(rx):
     """Database VM + leader VM over the internal API: every part and the OCR cache go to
     Blob Storage through the leader; the worker's files land on the database VM."""

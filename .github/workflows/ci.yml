@@ -13,6 +13,8 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+      # Tesseract + English data, as on the OCR worker VMs (OCR and worker-extraction tests)
+      - run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-eng
       - run: pip install -r requirements.txt
       # tests/test21.py needs the 21 real annual reports, which are not in the repo
       - run: python -m pytest --ignore=tests/test21.py -q
