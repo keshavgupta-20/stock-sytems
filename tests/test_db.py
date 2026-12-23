@@ -54,3 +54,31 @@ def test_sync_manifest(conn, cfg):
     pipeline.sync_manifest(conn)
     assert db.get_stage(conn, cid, "FY26")["stage"] == "extracted"
     assert pipeline.nse_url("INDOFARM", "FY26") == "http://x/a.pdf"
+
+
+def test_laptop_manifest_paths_do_not_reset_imported_reports(conn, cfg):
+    """After the move to Linux the manifest still holds the laptop's Windows paths: an
+    imported report must stay imported (it used to go back to 'downloaded')."""
+    cid = add_company(conn, "ACC")
+    db.set_stage(conn, cid, "FY25", "imported", None, "data/ACC/annual_report_FY25.pdf")
+    (cfg.paths.data / "manifest.csv").write_text(
+        "symbol,fy,status,path,error\n"
+        "ACC,FY25,downloaded,E:\\photos\\134backtest\\data\\ACC\\annual_report_FY25.pdf,\n")
+    pipeline.sync_manifest(conn)
+    assert db.get_stage(conn, cid, "FY25")["stage"] == "imported"
+
+
+def test_repair_restores_reports_reset_to_downloaded(conn, cfg):
+    cid = add_company(conn, "ACC")
+    node = conn.execute("INSERT INTO taxonomy_nodes (parent_id, name, level) "
+                        "VALUES (NULL, 'Building Materials', 1)").lastrowid
+    conn.execute("INSERT INTO company_links (company_id, fiscal_year, node_id, business_name) "
+                 "VALUES (?, 'FY25', ?, 'Cement')", (cid, node))
+    db.set_stage(conn, cid, "FY25", "downloaded", None, "data/ACC/annual_report_FY25.pdf")
+    other = add_company(conn, "NEWCO")                      # really downloaded, never classified
+    db.set_stage(conn, other, "FY25", "downloaded", None, "data/NEWCO/annual_report_FY25.pdf")
+    assert pipeline.repair_reset_imports(conn) == ["ACC FY25"]
+    row = db.get_stage(conn, cid, "FY25")
+    assert row["stage"] == "imported" and row["report_deleted_at"]   # the PDF is gone
+    assert db.get_stage(conn, other, "FY25")["stage"] == "downloaded"
+    assert pipeline.repair_reset_imports(conn) == []                 # once only

@@ -197,10 +197,11 @@
               "segment_note",
               "revenue_note",
               "mdna",
+              "external",
               "residual",
               null
             ],
-            "description": "Table the revenue figures come from"
+            "description": "Table the revenue figures come from; external = a source outside the annual report (source_url required)"
           },
           "as_printed": {
             "type": [
@@ -226,6 +227,14 @@
               "null"
             ],
             "description": "Why revenue_prev_cr is missing or not comparable"
+          },
+          "source_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^https://",
+            "description": "revenue_table external: the https page or PDF the figure was copied from"
           }
         }
       }

@@ -32,7 +32,10 @@ DEFAULTS: dict[str, Any] = {
     "shares": {"primary_min": 40, "secondary_min": 10, "sum_tolerance": 5,
                "coverage_min": 50, "over_100_pct": 102, "verify_tolerance_pct": 0.5},
     "matching": {"similar_threshold": 85, "closest_count": 3},
-    "taxonomy": {"other_max_pct": 2, "max_depth": 3, "closest_required": 3},
+    "taxonomy": {"other_max_pct": 0, "max_depth": 3, "closest_required": 3,
+                 # Other businesses together (small ones + the unexplained rest) at or above
+                 # this % of revenue: the company goes on hold instead of being imported
+                 "other_bucket_max_pct": 5},
     "alerts": {"share_move_points": 15},
     "growth": {"basis_preference": "consolidated", "prev_min_pct": 5,
                "min_pct": -80, "max_pct": 200},

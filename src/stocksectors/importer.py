@@ -277,6 +277,42 @@ def _keep(value: float | None, page: int | None, included: set[int], label: str,
     return float(value)
 
 
+def _external_figures(b: dict, name: str, cfg) -> tuple[float | None, float | None]:
+    """revenue_table "external": a figure the report does not print, copied from another
+    source (investor presentation, results filing, company website). It needs the https
+    source_url and as_printed + unit_printed that convert to revenue_cr."""
+    url = (b.get("source_url") or "").strip()
+    if not url.startswith("https://"):
+        raise ImportFailed(f"{name}: revenue_table external needs source_url (https://...)")
+    rev = b.get("revenue_cr")
+    if rev is None:
+        return None, None
+    problem = verify_printed(b.get("as_printed"), b.get("unit_printed"), float(rev),
+                             b.get("as_printed") or "", cfg.shares.verify_tolerance_pct)
+    if problem:
+        raise ImportFailed(f"{name}: external figure: {problem}")
+    prev = b.get("revenue_prev_cr")
+    return float(rev), float(prev) if prev is not None else None
+
+
+def _check_other_bucket(rows: list[dict], share_list: list[float | None], other_node: int,
+                        cfg) -> None:
+    """Hold when Other businesses (small businesses + the rest no named business explains)
+    would hold other_bucket_max_pct % of revenue or more."""
+    limit = float(getattr(cfg.taxonomy, "other_bucket_max_pct", 0) or 0)
+    if not limit:
+        return
+    parts = [(r["name"], s) for r, s in zip(rows, share_list)
+             if r.get("node") == other_node and s]
+    total = sum(s for _, s in parts)
+    if total >= limit:
+        listed = ", ".join(f"{n} {s:.1f}%" for n, s in sorted(parts, key=lambda x: -x[1]))
+        raise HoldNeeded("other_too_large",
+                         f"Other businesses would hold {total:.1f}% of revenue ({listed}); "
+                         f"under {limit:g}% is allowed. Split it into named businesses from "
+                         "the report or an external source (revenue_table external), or Force")
+
+
 def _xbrl_revenue(conn: sqlite3.Connection, company_id: int, fy: str,
                   segment: str | None, consolidated: bool) -> float | None:
     if not segment:
@@ -548,15 +584,21 @@ def _write_links(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
             rows.append({"name": name, "b": b, "residual": True, "source": source_of(owner),
                          "profit": None, "flags": ["residual"]})
             continue
-        rev = keep(b.get("revenue_cr"), b.get("revenue_page"), included, name, w)
-        prev = keep(b.get("revenue_prev_cr"), b.get("revenue_prev_page"), included,
-                    f"{name} previous year", w)
-        source = "owner" if owner else "annual_report"
-        xbrl = None if owner else _xbrl_revenue(conn, company_id, fy, b.get("reported_segment"),
-                                                consolidated)
+        external = b.get("revenue_table") == "external" and not owner
+        if external:      # not in the report: copied from the page at source_url
+            rev, prev = _external_figures(b, name, cfg)
+        else:
+            rev = keep(b.get("revenue_cr"), b.get("revenue_page"), included, name, w)
+            prev = keep(b.get("revenue_prev_cr"), b.get("revenue_prev_page"), included,
+                        f"{name} previous year", w)
+        source = "owner" if owner else "external" if external else "annual_report"
+        xbrl = None if owner or external else _xbrl_revenue(
+            conn, company_id, fy, b.get("reported_segment"), consolidated)
         if xbrl is not None:
             rev, source = xbrl, "xbrl"
-        flags: list[str] = []
+        flags: list[str] = ["external_figure"] if external and rev is not None else []
+        if external and rev is not None:
+            w.append(f"{name}: external_figure {rev:,.2f} cr from {b.get('source_url')}")
         if rev is not None and source == "annual_report":
             problem = verify_printed(b.get("as_printed"), b.get("unit_printed"), rev,
                                      texts.get(b.get("revenue_page")),
@@ -581,23 +623,28 @@ def _write_links(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
     _add_auto_residual(rows, data, total, total_prev, owner, cfg, w)
     revenues = [r["rev"] for r in rows]
     share_list = shares.compute_shares(revenues, total)
-    # sector nodes: a tiny slice goes to the Other bucket; no node is created without revenue
-    other_max = cfg.taxonomy.other_max_pct
+    # sector nodes: every business with a revenue figure gets its sector, whatever its size
+    # (other_max_pct 0, the default). Set other_max_pct > 0 to stop a business under that %
+    # from creating a NEW node. No node is ever created without revenue.
+    other_max = float(getattr(cfg.taxonomy, "other_max_pct", 0) or 0)
     for r, share in zip(rows, share_list):
         if r.get("residual") or db.norm(r["name"]) in OTHERS_NAMES:
             r["node"], r["proposal"] = db.ensure_other(conn), None  # the company's Other bucket
             continue
-        if not owner and share is not None and share < other_max:
-            r["node"], r["proposal"] = db.ensure_other(conn), None
-            w.append(f"{r['name']}: {share:.1f}% of revenue (under {other_max}%); "
-                     "put in Other businesses")
-            continue
-        no_new = None if owner or r["rev"] is not None else "no revenue figure"
+        no_new = None
+        if not owner and r["rev"] is None:
+            no_new = "no revenue figure"
+        elif not owner and other_max and share is not None and share < other_max:
+            no_new = f"{share:.1f}% of revenue, under {other_max}%"
         node_id, proposal_id = resolver.resolve(r["b"], no_new=no_new)
         r["node"], r["proposal"] = node_id or unclassified, proposal_id
+    if not owner and not force:
+        _check_other_bucket(rows, share_list, db.other_id(conn), cfg)
     known = [s for s in share_list if s is not None]
     cover = shares.coverage(share_list) if known else 0.0
     company_flags: list[str] = []
+    if any("external_figure" in r["flags"] for r in rows):
+        company_flags.append("external_figures")
     if known and None in revenues and total is None:
         w.append("partial revenue: shares computed against the known businesses only")
     if any(s > 100 for s in known):
@@ -618,7 +665,7 @@ def _write_links(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
                  "overlapping tables?)")
     tables = sorted({r["b"].get("revenue_table") for r in rows
                      if r["rev"] is not None and r["b"].get("revenue_table")
-                     and not r.get("residual")})
+                     and not r.get("residual") and r["b"].get("revenue_table") != "external"})
     if len(tables) > 1:
         company_flags.append("mixed_tables")
         w.append(f"mixed_tables: revenue taken from {', '.join(tables)}")
@@ -639,14 +686,15 @@ def _write_links(conn: sqlite3.Connection, company_id: int, fy: str, data: dict,
               node_id, proposal_id, revenue_cr, revenue_prev_cr, growth_pct, revenue_share,
               profit_cr, role, revenue_source, evidence_page, confidence, created_at,
               is_main, revenue_basis, revenue_table, as_printed, unit_printed,
-              revenue_prev_note, growth_flag, flags)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              revenue_prev_note, growth_flag, flags, source_url)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (company_id, fy, r["name"], b.get("description"), r["node"], r["proposal"],
              r["rev"], r["prev"], r["growth"], share, r["profit"],
              role, r["source"], b.get("evidence_page") or None, b.get("confidence"), db.now(),
              int(main), b.get("revenue_basis"), b.get("revenue_table"), b.get("as_printed"),
              b.get("unit_printed"), b.get("revenue_prev_note"), r["growth_flag"],
-             ",".join(r["flags"]) or None))
+             ",".join(r["flags"]) or None,
+             b.get("source_url") if r["source"] == "external" else None))
     conn.execute("""
         INSERT OR REPLACE INTO company_checks (company_id, fiscal_year, coverage_pct,
           shares_total_pct, flags, revenue_table, ai_checks) VALUES (?,?,?,?,?,?,?)""",

@@ -5,8 +5,9 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 6   # 5: ocr_tasks, processing_runs, processing_run_events (CREATE IF NOT EXISTS)
+SCHEMA_VERSION = 7   # 5: ocr_tasks, processing_runs, processing_run_events (CREATE IF NOT EXISTS)
                      # 6: ocr_tasks.job_json (whole-report extraction on an OCR worker)
+                     # 7: company_links.source_url (a revenue figure from outside the report)
 UNCLASSIFIED = "Unclassified"
 OTHER = "Other Businesses"   # system bucket: tiny or unplaceable businesses, never shown in the tree
 SYSTEM_NODES = (UNCLASSIFIED, OTHER)
@@ -242,7 +243,8 @@ def now() -> str:
 # columns added to existing tables after version 1 (name, SQL type)
 LINK_COLUMNS_V2 = [("is_main", "INTEGER"), ("revenue_basis", "TEXT"), ("revenue_table", "TEXT"),
                    ("as_printed", "TEXT"), ("unit_printed", "TEXT"),
-                   ("revenue_prev_note", "TEXT"), ("growth_flag", "TEXT"), ("flags", "TEXT")]
+                   ("revenue_prev_note", "TEXT"), ("growth_flag", "TEXT"), ("flags", "TEXT"),
+                   ("source_url", "TEXT")]   # version 7: revenue_table "external"
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

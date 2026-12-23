@@ -61,6 +61,7 @@ export default function Company() {
           <h1>{c.symbol} <span className="muted thin">· {c.name}</span></h1>
           <div className="small muted">
             ISIN {c.isin} · Series {c.series || "—"} · Listed {date(c.listing_date)} · Primary: {h.primary_path || "—"}
+            {(h.other_paths || []).length > 0 && <> · Also in: {h.other_paths.join("; ")}</>}
           </div>
         </div>
         <button className={h.watchlist ? "active" : ""}
@@ -271,7 +272,11 @@ function YearStatus({ d }) {
   );
 }
 
-function evidence(d, fy, page) {
+function evidence(d, fy, page, row) {
+  // a figure from outside the annual report (revenue_table "external"): link to its source
+  if (row?.source === "external" && row.source_url) {
+    return <a href={row.source_url} target="_blank" rel="noreferrer" title="Revenue figure from outside the annual report">external source</a>;
+  }
   if (page == null || page === 0) return null;
   const local = d.years[fy]?.report_files?.[0];
   if (local) return <a href={fileUrl(d.company.symbol, local, page)} target="_blank" rel="noreferrer">p. {page}</a>;
@@ -309,8 +314,8 @@ function Businesses({ d, rows, id }) {
                 <td className="num">{r.change == null ? "—" : `${r.change > 0 ? "+" : ""}${r.change.toFixed(1)}`}</td>
                 <td><Badge color={b.role === "Primary" ? "blue" : "gray"}>{b.role || "—"}</Badge></td>
                 <td className="small">
-                  {r.n && evidence(d, newer, r.n.page) && <div>{newer}: {evidence(d, newer, r.n.page)}</div>}
-                  {r.o && evidence(d, older, r.o.page) && <div className="muted">{older}: {evidence(d, older, r.o.page)}</div>}
+                  {r.n && evidence(d, newer, r.n.page, r.n) && <div>{newer}: {evidence(d, newer, r.n.page, r.n)}</div>}
+                  {r.o && evidence(d, older, r.o.page, r.o) && <div className="muted">{older}: {evidence(d, older, r.o.page, r.o)}</div>}
                 </td>
                 <td><button className="link" onClick={() => { setMoving(moving === b.link_id ? null : b.link_id); setTarget(null); }}>Move</button></td>
               </tr>

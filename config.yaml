@@ -20,8 +20,11 @@ shares:
   over_100_pct: 102            # shares totalling more than this -> shares_over_100
   verify_tolerance_pct: 0.5    # as_printed converted must match revenue_cr within this
 taxonomy:
-  other_max_pct: 2             # a business under this % of company revenue goes to the company's
-                               # "Other businesses" bucket, never to a sector node
+  other_max_pct: 0             # 0 = a business of any size gets its own sector / sub-sector.
+                               # Above 0: a business under this % may only use an EXISTING node
+                               # (if it would need a new one it goes to Other businesses)
+  other_bucket_max_pct: 5      # Other businesses together at or above this % of revenue -> hold
+                               # (split the rest into named businesses, or Force)
   max_depth: 3                 # Sector > Industry > Sub-industry; deeper new levels are refused
   closest_required: 3          # a NEW node must list this many closest existing nodes + why_not_closest
 matching:

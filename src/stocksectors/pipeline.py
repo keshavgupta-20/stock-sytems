@@ -45,6 +45,41 @@ def nse_url(symbol: str, fy: str) -> str | None:
     return _manifest_urls(str(path), path.stat().st_mtime).get((symbol, fy)) or None
 
 
+def _report_key(path: str | None) -> tuple[str, ...]:
+    """<SYMBOL>/<file name> of a report path, whatever machine wrote it: the manifest may
+    hold a Windows path from the laptop ('E:\\...\\data\\ACC\\annual_report_FY25.pdf') while
+    the database holds 'data/ACC/annual_report_FY25.pdf'."""
+    parts = [p for p in str(path or "").replace("\\", "/").split("/") if p]
+    return tuple(p.lower() for p in parts[-2:])
+
+
+def repair_reset_imports(conn: sqlite3.Connection) -> list[str]:
+    """Undo a bug: after a move to Linux, sync_manifest compared the laptop's Windows
+    manifest paths with the stored paths, saw them differ and set imported reports back to
+    'downloaded' (and forgot that the PDF had been deleted). A year still classified
+    (company_links) whose stage is a bare 'downloaded' gets 'imported' back. Returns
+    'SYMBOL FY' items."""
+    cfg = get_config()
+    fixed = []
+    rows = conn.execute(
+        "SELECT p.company_id, p.fiscal_year, p.report_path, c.symbol FROM pipeline_status p "
+        "JOIN companies c ON c.id = p.company_id WHERE p.stage = 'downloaded' "
+        "AND p.message IS NULL AND EXISTS (SELECT 1 FROM company_links l WHERE "
+        "l.company_id = p.company_id AND l.fiscal_year = p.fiscal_year)").fetchall()
+    for r in rows:
+        gone = not r["report_path"] or not cfg.abs(r["report_path"]).exists()
+        db.set_stage(conn, r["company_id"], r["fiscal_year"], "imported",
+                     "Status restored: classified earlier (was reset by a path mix-up)",
+                     r["report_path"], commit=False)
+        if gone:
+            conn.execute("UPDATE pipeline_status SET report_deleted_at = COALESCE("
+                         "report_deleted_at, datetime('now')) WHERE company_id = ? AND "
+                         "fiscal_year = ?", (r["company_id"], r["fiscal_year"]))
+        fixed.append(f"{r['symbol']} {r['fiscal_year']}")
+    conn.commit()
+    return fixed
+
+
 def sync_manifest(conn: sqlite3.Connection, manifest_path: Path | None = None,
                   symbols: set[str] | None = None) -> dict[str, int]:
     """Copy manifest.csv results into pipeline_status.
@@ -71,7 +106,7 @@ def sync_manifest(conn: sqlite3.Connection, manifest_path: Path | None = None,
         path = cfg.rel(cfg.abs(r["path"])) if r.get("path") else None
         if status == "downloaded":
             if current and current["stage"] in LATER_THAN_DOWNLOADED and \
-                    current["report_path"] == path:
+                    _report_key(current["report_path"]) == _report_key(path):
                 counts["unchanged"] += 1
                 continue
             db.set_stage(conn, company["id"], fy, "downloaded", None, path, commit=False)

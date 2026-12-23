@@ -68,6 +68,18 @@ def _hello() -> None:
                         "(download_interrupted): %s", len(stuck), ", ".join(stuck[:15]))
     except Exception:   # never stop the API for this
         log.exception("startup: check for unfinished downloads failed")
+    try:   # imported reports a manifest path mix-up set back to 'downloaded': restore
+        from stocksectors import pipeline
+        conn = db.connect(cfg.db_path, check_same_thread=False)
+        try:
+            fixed = pipeline.repair_reset_imports(conn)
+        finally:
+            conn.close()
+        if fixed:
+            log.warning("startup: %d imported report(s) had been set back to 'downloaded'; "
+                        "status restored: %s", len(fixed), ", ".join(fixed[:15]))
+    except Exception:
+        log.exception("startup: status repair failed")
     try:   # runs the last process left running: shown again, as interrupted
         n = jobs.recover()
         if n:

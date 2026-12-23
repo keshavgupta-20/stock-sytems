@@ -29,6 +29,9 @@ function Th({ k, sort, onSort, numeric, children }) {
   );
 }
 
+// All sectors a company has a business in (primary first); old API rows have only `sector`.
+const sectorsOf = (r) => r.sectors || (r.sector ? [r.sector] : []);
+
 // Every stock in one list, whatever its sector. Filters, sort and page live in the URL, so
 // opening a stock and going back returns to the same page (B4).
 export default function Stocks() {
@@ -62,15 +65,17 @@ export default function Stocks() {
 
   const sectors = useMemo(() => {
     const m = new Map();
-    for (const r of data?.rows || []) if (r.sector) m.set(r.sector, (m.get(r.sector) || 0) + 1);
+    // a company counts in every sector it has a business in, not only its primary one
+    for (const r of data?.rows || []) for (const s of sectorsOf(r)) m.set(s, (m.get(s) || 0) + 1);
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [data]);
 
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     const list = (data?.rows || []).filter((r) =>
-      (!s || r.symbol.toLowerCase().includes(s) || r.name.toLowerCase().includes(s) || (r.primary_path || "").toLowerCase().includes(s))
-      && (!sector || (sector === "—" ? !r.sector : r.sector === sector))
+      (!s || r.symbol.toLowerCase().includes(s) || r.name.toLowerCase().includes(s)
+        || [r.primary_path, ...(r.paths || []).map((p) => p.path)].some((p) => (p || "").toLowerCase().includes(s)))
+      && (!sector || (sector === "—" ? sectorsOf(r).length === 0 : sectorsOf(r).includes(sector)))
       && STATUS[status][1](r));
     const v = (r) => r[sort.key];
     return list.sort((a, b) => {
@@ -142,7 +147,7 @@ export default function Stocks() {
       <Card>
         <table className="table compact hover">
           <thead><tr>
-            <Th k="symbol" {...th}>Symbol</Th><Th k="name" {...th}>Company</Th><Th k="primary_path" {...th}>Primary sector</Th>
+            <Th k="symbol" {...th}>Symbol</Th><Th k="name" {...th}>Company</Th><Th k="primary_path" {...th}>Sectors (primary first)</Th>
             <Th k="revenue_old" numeric {...th}>Rev {older}</Th><Th k="revenue_new" numeric {...th}>Rev {newer}</Th><Th k="growth_pct" numeric {...th}>Growth</Th>
             <Th k="businesses" numeric {...th}>Businesses</Th><Th k="stage_new" {...th}>{newer}</Th><Th k="stage_old" {...th}>{older}</Th>
           </tr></thead>
@@ -153,7 +158,10 @@ export default function Stocks() {
                   onClick={(e) => { e.stopPropagation(); sessionStorage.setItem(scrollKey(location), String(window.scrollY)); }}><strong>{r.symbol}</strong></Link>
                   {r.watchlist && <span title="on watchlist"> ★</span>}{r.on_hold && <> <Badge color="red">hold</Badge></>}</td>
                 <td className="small">{r.name}</td>
-                <td className="small">{r.primary_node_id ? <Link to={`/tree?node=${r.primary_node_id}`} onClick={(e) => e.stopPropagation()}>{r.primary_path}</Link> : <span className="muted">—</span>}</td>
+                <td className="small">{r.primary_node_id ? <Link to={`/tree?node=${r.primary_node_id}`} onClick={(e) => e.stopPropagation()}>{r.primary_path}</Link> : <span className="muted">—</span>}
+                  {(r.paths || []).filter((p) => p.node_id !== r.primary_node_id).map((p) => (
+                    <div key={p.node_id} className="muted"><Link to={`/tree?node=${p.node_id}`} onClick={(e) => e.stopPropagation()} title={`${p.share}% of revenue`}>+ {p.path}</Link></div>
+                  ))}</td>
                 <td className="num muted">{num(r.revenue_old)}</td>
                 <td className="num">{num(r.revenue_new)}</td>
                 <td className="num"><Growth v={r.growth_pct} /></td>

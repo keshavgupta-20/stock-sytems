@@ -26,15 +26,22 @@ This file instructs you when the user says "Process the queue" or
      computes it as total revenue minus the other businesses (both years)
      and puts it in the company's Other Businesses bucket: shown on the
      stock page, never a sector or sub-sector. Never invent a split of it.
+   - Other businesses (the "Others" rest plus any business placed there
+     because no sector fits it) must
+     stay UNDER 5% of total revenue. At 5% or more the importer puts the
+     company on hold. Before writing, split the rest into named businesses:
+     first from the report (step 6), then from an external source (step 4).
    - When the report gives separate revenue for parts of a business (e.g.
      API and FDF, Small molecules and Bio), list each part as its own
      business, not one combined business.
    - Set "is_main_business": true on exactly one business: the one the
      report presents as the company's main business (largest, or described
      first as its core), even when its revenue is not printed.
-   - A business under 2% of total revenue: still list it, with its figure.
-     The importer puts it in the company's "Other businesses" bucket; give it
-     the nearest EXISTING path and never a NEW node.
+   - Size does not matter: a small business (even under 2%) is classified
+     like any other, into an existing node or a NEW one (step 3). Only a
+     business whose sector cannot be found goes to "Other businesses";
+     give it the path [{"level": 1, "name": "Other Businesses", "new": true}]
+     and say why in needs_owner if it is a real business.
    - A business with no printed revenue: give it an EXISTING node only. If
      no existing node fits, still give the nearest existing path; the
      importer puts it in "Other businesses". Never create a node for it.
@@ -77,6 +84,22 @@ This file instructs you when the user says "Process the queue" or
      rupees. revenue_cr is the converted value (lakh / 100, million / 10).
      The importer checks that as_printed is on that page and converts to
      revenue_cr within 0.5%.
+   - External source, only when the report does not split a part of revenue
+     and Other businesses would otherwise be 5% or more: look it up in the
+     company's investor presentation, quarterly results segment table, BSE
+     filings or official website (web search / web fetch; NSE pages may be
+     blocked, use BSE). Use it only for the SAME fiscal year, the same basis
+     (consolidated or standalone) and revenue, never profit. For each such
+     business set "revenue_table": "external", "source_url" to the https
+     address of the page or PDF, as_printed exactly as written there,
+     unit_printed, revenue_page null and evidence_page the report page that
+     names the business (or the total revenue page). Figures printed in the
+     report always win; never mix an external figure with a report figure
+     for the same business, and never add external figures up to more than
+     total revenue minus the report's businesses. The importer flags them as
+     external_figure and links the source on the stock page. If no reliable
+     source gives the split, leave the rest as "Others" (the import waits
+     for the owner).
    - Pages headed "(OCR)" were read from a scan by OCR; "(OCR of pictures)"
      pages had text added from pictures (charts, tables pasted as images).
      OCR can drop a decimal point or misread a digit ("8149" for 81.49):
@@ -96,8 +119,9 @@ This file instructs you when the user says "Process the queue" or
      total_revenue_prev_cr (null when it says "not on Screener"), set
      total_revenue_page and total_revenue_prev_page to null and set
      "total_revenue_source": "screener". The importer checks them against
-     data/<SYMBOL>/screener_pnl_<FY>.json. Business figures still come only
-     from the report's pages. Without that header line, never use this field.
+     data/<SYMBOL>/screener_pnl_<FY>.json. Business figures still come from
+     the report's pages (or an external source, step 4). Without that header
+     line, never use this field.
 6. Check before writing:
    - coverage = sum of business revenue / total revenue. If coverage is
      below 90%, search again: run `python cli.py pages <SYMBOL> <FY> --find
@@ -105,6 +129,12 @@ This file instructs you when the user says "Process the queue" or
      pages of the full PDF that were not extracted, add the useful ones with
      `python cli.py pages <SYMBOL> <FY> --add <n>`, read them, and fill the
      missing figures.
+   - Other businesses share = ("Others" rest + businesses placed in Other
+     Businesses) / total.
+     If it is 5% or more, search the report again the same way (e.g. "product
+     wise|sale of products|revenue from operations comprises|geograph|
+     disaggregat"), then an external source (step 4). Say in
+     checks.brsr_mismatches what you searched when the rest stays 5% or more.
    - Fill "checks": sum_vs_total_pct_diff = (sum of business revenue - total)
      / total * 100; brsr_mismatches = differences from the BRSR business
      list or other tables; unit_issues = any unit doubts.
@@ -130,5 +160,6 @@ This file instructs you when the user says "Process the queue" or
 - Never use a node id that is not in taxonomy.json.
 - Never edit taxonomy.json, the database or any code. (`cli.py pages` only
   adds report pages to the pages file; that is allowed.)
-- Never add up businesses from different tables, and never use gross
+- Never add up businesses from different tables (except external figures
+  for the part the report does not split, step 4), and never use gross
   segment revenue when the inter-segment figure is printed.

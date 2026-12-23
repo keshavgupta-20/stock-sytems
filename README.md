@@ -67,8 +67,10 @@ Most commands also accept `--symbols`, `--limit` and `--fy FY26`. All are safe t
    only when its page is one of the extracted pages. A link waiting for a proposal is parked
    on its nearest approved node (or Unclassified).
    Tree hygiene (config `taxonomy:`):
-   - A business under `other_max_pct` (2%) of company revenue goes to the company's
-     **Other Businesses** bucket: shown on the stock page, never in the sector tree.
+   - A business of any size gets its sector / sub-sector. Only a business no sector
+     fits, and the "Others" rest, go to the company's **Other Businesses** bucket
+     (shown on the stock page, never in the sector tree). If that bucket is
+     `other_bucket_max_pct` (5%) of revenue or more, the company goes on hold.
    - No node is created for a business without a revenue figure: it uses an existing
      node or goes to Other Businesses.
    - A NEW node must list the closest existing nodes (`closest`, 3) and say why none fits

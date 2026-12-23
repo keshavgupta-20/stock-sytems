@@ -117,16 +117,27 @@ def company_header(conn: sqlite3.Connection, company_id: int) -> dict:
     if row is None:
         return {}
     primary = None
+    others: list[str] = []
+    other = db.other_id(conn)
     for fy in get_config().years:
         link = conn.execute("SELECT node_id FROM company_links WHERE company_id = ? AND "
                             "fiscal_year = ? AND role = 'Primary' LIMIT 1",
                             (company_id, fy)).fetchone()
         if link:
             primary = " › ".join(db.node_path(conn, link[0]))
+            # every other sector this company has a business in (same year), largest first
+            for r in conn.execute(
+                    "SELECT node_id, SUM(COALESCE(revenue_share, 0)) s FROM company_links "
+                    "WHERE company_id = ? AND fiscal_year = ? AND node_id IS NOT NULL "
+                    "AND node_id NOT IN (?, ?) GROUP BY node_id ORDER BY s DESC",
+                    (company_id, fy, link[0], other if other is not None else -1)):
+                path = " › ".join(db.node_path(conn, r[0]))
+                if path and path not in others:
+                    others.append(path)
             break
     return {"symbol": row["symbol"], "name": row["name"], "isin": row["isin"],
             "listing_date": row["listing_date"], "watchlist": bool(row["watchlist"]),
-            "primary_path": primary}
+            "primary_path": primary, "other_paths": others}
 
 
 def company_revenue(conn: sqlite3.Connection, company_id: int) -> pd.DataFrame:
@@ -161,12 +172,14 @@ def company_businesses(conn: sqlite3.Connection, company_id: int, fy: str) -> pd
     links = _df(conn, """
         SELECT l.id AS link_id, l.business_name AS business, l.node_id, l.revenue_cr,
                l.revenue_share AS share, l.role, l.revenue_source AS source, l.confidence,
-               l.evidence_page AS page, p.proposed_name AS waiting_proposal, l.proposal_id
+               l.evidence_page AS page, p.proposed_name AS waiting_proposal, l.proposal_id,
+               l.source_url
         FROM company_links l LEFT JOIN proposals p ON p.id = l.proposal_id
         WHERE l.company_id = ? AND l.fiscal_year = ? ORDER BY l.revenue_share DESC, l.id""",
                 (company_id, fy))
     cols = ["link_id", "business", "path", "revenue_prev_cr", "revenue_cr", "growth_pct", "share",
-            "role", "source", "confidence", "page", "waiting_proposal", "report_path", "nse_url"]
+            "role", "source", "confidence", "page", "waiting_proposal", "report_path", "nse_url",
+            "source_url"]
     if links.empty:
         return pd.DataFrame(columns=cols)
     nodes = _nodes(conn).set_index("id")
@@ -414,11 +427,20 @@ def all_stocks(conn: sqlite3.Connection) -> dict:
     sector_of = dict(zip(nodes["id"], nodes["sector"])) if not nodes.empty else {}
     primary: dict[int, int] = {}
     biz: dict[int, int] = {}
+    every: dict[int, dict[int, float]] = {}   # company -> {node: revenue share} (all businesses)
     other = db.other_id(conn)  # the Other businesses bucket is not a sector
     for fy in (older, newer):          # newer wins
         for r in conn.execute("SELECT company_id, node_id FROM company_links WHERE fiscal_year = ? "
                               "AND role = 'Primary'", (fy,)):
             primary[r[0]] = r[1]
+        year: dict[int, dict[int, float]] = {}
+        for r in conn.execute("SELECT company_id, node_id, revenue_share FROM company_links "
+                              "WHERE fiscal_year = ? AND node_id IS NOT NULL", (fy,)):
+            if r[1] == other or r[1] not in sector_of:
+                continue
+            nodes_of = year.setdefault(r[0], {})
+            nodes_of[r[1]] = nodes_of.get(r[1], 0) + (r[2] or 0)
+        every.update(year)
         for r in conn.execute("SELECT company_id, COUNT(*) FROM company_links WHERE fiscal_year = ? "
                               "GROUP BY company_id", (fy,)):
             biz[r[0]] = r[1]
@@ -436,10 +458,15 @@ def all_stocks(conn: sqlite3.Connection) -> dict:
         if node is not None and node == other:
             node = None
         st = stages.get(c["id"], {})
+        mine = sorted(every.get(c["id"], {}).items(), key=lambda kv: (kv[0] != node, -kv[1]))
+        all_sectors = list(dict.fromkeys(sector_of[n] for n, _ in mine))
         rows.append({"company_id": c["id"], "symbol": c["symbol"], "name": c["name"],
                      "series": c["series"], "watchlist": bool(c["watchlist"]),
                      "sector": sector_of.get(node), "primary_path": path_of.get(node),
-                     "primary_node_id": node, "revenue_old": rev_old, "revenue_new": rev_new,
+                     "primary_node_id": node, "sectors": all_sectors,
+                     "paths": [{"node_id": int(n), "path": path_of.get(n), "share": round(s, 1)}
+                               for n, s in mine],
+                     "revenue_old": rev_old, "revenue_new": rev_new,
                      "growth_pct": growth, "businesses": biz.get(c["id"], 0),
                      "stage_old": st.get(older), "stage_new": st.get(newer),
                      "on_hold": c["symbol"] in held})

@@ -43,7 +43,7 @@ def proposals(conn):
     return [r[0] for r in conn.execute("SELECT proposed_name FROM proposals")]
 
 
-def test_tiny_business_goes_to_other(cfg, conn):
+def test_tiny_business_gets_its_sector(cfg, conn):
     sec = node(conn, "Chemicals")
     sub = node(conn, "Specialty Chemicals", sec)
     leaf = node(conn, "Bromine", sub)
@@ -60,7 +60,37 @@ def test_tiny_business_goes_to_other(cfg, conn):
     assert r.status == "imported", r.error
     got = links(conn, "TINY")
     assert got["Bromine"]["node_id"] == leaf
-    assert got["Potash"]["node_id"] == db.other_id(conn)
+    assert got["Potash"]["node_id"] != db.other_id(conn)   # size does not matter
+    assert proposals(conn) == ["Fertilizers"]
+    cfg.taxonomy.other_max_pct = 2     # optional setting: small ones may not create nodes
+    path = write(cfg, conn, "TINYCAP", [
+        {"business_name": "Bromine", "revenue_cr": 99.0, "is_main_business": True,
+         "path": [{"level": 1, "node_id": sec, "name": "Chemicals"},
+                  {"level": 2, "node_id": sub, "name": "Specialty Chemicals"},
+                  {"level": 3, "node_id": leaf, "name": "Bromine"}]},
+        {"business_name": "Potash", "revenue_cr": 1.0,
+         "path": [{"level": 1, "node_id": sec, "name": "Chemicals"},
+                  {"level": 2, "name": "Agrochemicals", "new": True, "closest": [sub],
+                   "why_not_closest": "not specialty"}]}])
+    assert importer.import_file(conn, path).status == "imported"
+    assert links(conn, "TINYCAP")["Potash"]["node_id"] == db.other_id(conn)
+
+
+def test_tiny_business_keeps_an_existing_node(cfg, conn):
+    """Under 2% but its sector already exists: it goes to that sector, not Other."""
+    agri = node(conn, "Agriculture Equipment")
+    tractors = node(conn, "Tractors", agri)
+    pumps = node(conn, "Pumps", agri)
+    path = write(cfg, conn, "SMALLPUMP", [
+        {"business_name": "Tractors", "revenue_cr": 98.5, "is_main_business": True,
+         "path": [{"level": 1, "node_id": agri, "name": "Agriculture Equipment"},
+                  {"level": 2, "node_id": tractors, "name": "Tractors"}]},
+        {"business_name": "Solar pumps", "revenue_cr": 1.5,
+         "path": [{"level": 1, "node_id": agri, "name": "Agriculture Equipment"},
+                  {"level": 2, "node_id": pumps, "name": "Pumps"}]}])
+    r = importer.import_file(conn, path)
+    assert r.status == "imported", r.error
+    assert links(conn, "SMALLPUMP")["Solar pumps"]["node_id"] == pumps
     assert proposals(conn) == []
 
 
@@ -123,6 +153,7 @@ def test_new_level_deeper_than_three_refused(cfg, conn):
 
 
 def test_old_file_follows_merged_and_removed_nodes(cfg, conn):
+    cfg.taxonomy.other_bucket_max_pct = 0   # this test is about retired nodes, not the 5% cap
     sec = node(conn, "Logistics")
     ports = node(conn, "Ports", sec)
     old = node(conn, "Port Operations", ports)
@@ -164,7 +195,7 @@ def test_tree_hides_other_and_marks_empty(cfg, conn):
     assert db.OTHER not in nodes
     assert nodes["Construction Chemicals"]["empty"] is True
     assert nodes["Bromine"]["empty"] is False
-    assert nodes["Bromine"]["revenue_new"] == 99.0  # the 1% slice is not counted in a sector
+    assert nodes["Bromine"]["revenue_new"] == 100.0  # the 1% slice keeps its existing node
     assert all(n["name"] != db.OTHER for n in taxonomy.all_nodes(conn))
 
 
@@ -181,6 +212,7 @@ def test_share_changes_with_only_one_year(cfg, conn):
 
 def test_residual_other_business(cfg, conn):
     """'Others' = total minus the named businesses, computed, in the Other bucket, no node."""
+    cfg.taxonomy.other_bucket_max_pct = 0   # placement only; the 5% cap has its own test
     sec = node(conn, "Pharmaceuticals")
     api = node(conn, "APIs", sec)
     path = write(cfg, conn, "RESID", [
@@ -230,6 +262,7 @@ def test_unreadable_reasons():
 def test_short_total_goes_to_other(cfg, conn):
     """Businesses short of the total: the rest is added as 'Others' (Other bucket), no hold.
     Businesses over the total still wait for the owner."""
+    cfg.taxonomy.other_bucket_max_pct = 0   # placement only; the 5% cap has its own test
     sec = node(conn, "Pharmaceuticals")
     api = node(conn, "APIs", sec)
     p = [{"level": 1, "node_id": sec, "name": "Pharmaceuticals"},
@@ -248,3 +281,90 @@ def test_short_total_goes_to_other(cfg, conn):
         total=100.0)
     r = importer.import_file(conn, path)
     assert r.status != "imported" and "more than the total" in (r.error or r.hold or "")
+
+
+def _pharma(conn):
+    sec = node(conn, "Pharmaceuticals")
+    api = node(conn, "APIs", sec)
+    return [{"level": 1, "node_id": sec, "name": "Pharmaceuticals"},
+            {"level": 2, "node_id": api, "name": "APIs"}]
+
+
+def test_other_bucket_of_5_pct_or_more_goes_on_hold(cfg, conn):
+    """Other businesses (small ones + the unexplained rest) must stay under 5%."""
+    p = _pharma(conn)
+    path = write(cfg, conn, "BIGOTHER", [
+        {"business_name": "APIs", "revenue_cr": 94.0, "is_main_business": True, "path": p}],
+        total=100.0)
+    r = importer.import_file(conn, path)
+    assert r.status == "on_hold" and "other_too_large" in (r.error or r.hold or "")
+    assert links(conn, "BIGOTHER") == {}
+    r = importer.import_file(conn, path, force=True)      # the owner can accept it
+    assert r.status == "imported", r.error
+    assert links(conn, "BIGOTHER")["Others"]["revenue_cr"] == 6.0
+
+
+def test_other_bucket_under_5_pct_is_imported(cfg, conn):
+    p = _pharma(conn)
+    path = write(cfg, conn, "SMALLOTHER", [
+        {"business_name": "APIs", "revenue_cr": 96.0, "is_main_business": True, "path": p}],
+        total=100.0)
+    r = importer.import_file(conn, path)
+    assert r.status == "imported", r.error
+    assert links(conn, "SMALLOTHER")["Others"]["node_id"] == db.other_id(conn)
+
+
+def _external(**over):
+    b = {"business_name": "Formulations", "revenue_cr": 30.0, "revenue_table": "external",
+         "revenue_basis": "external", "as_printed": "300", "unit_printed": "million",
+         "revenue_page": None, "source_url": "https://example.com/investor-presentation.pdf"}
+    b.update(over)
+    return b
+
+
+def test_external_figure_splits_the_rest(cfg, conn):
+    p = _pharma(conn)
+    path = write(cfg, conn, "EXTSPLIT", [
+        {"business_name": "APIs", "revenue_cr": 70.0, "is_main_business": True, "path": p},
+        _external(path=p)], total=100.0)
+    r = importer.import_file(conn, path)
+    assert r.status == "imported", r.error
+    got = links(conn, "EXTSPLIT")["Formulations"]
+    assert got["revenue_cr"] == 30.0 and "external_figure" in got["flags"]
+    assert got["source_url"] == "https://example.com/investor-presentation.pdf"
+    flags = conn.execute("SELECT k.flags FROM company_checks k JOIN companies c "
+                         "ON c.id = k.company_id WHERE c.symbol = 'EXTSPLIT'").fetchone()[0]
+    assert "external_figures" in (flags or "")
+
+
+def test_external_figure_needs_https_source_and_matching_number(cfg, conn):
+    p = _pharma(conn)
+    main = {"business_name": "APIs", "revenue_cr": 70.0, "is_main_business": True, "path": p}
+    path = write(cfg, conn, "EXTBAD", [dict(main), _external(path=p, source_url=None)])
+    r = importer.import_file(conn, path)
+    assert r.status != "imported" and "source_url" in (r.error or "")
+    path = write(cfg, conn, "BADEXT", [dict(main), _external(path=p, as_printed="250")])
+    r = importer.import_file(conn, path)
+    assert r.status != "imported" and "external figure" in (r.error or "")
+
+
+def test_stock_with_businesses_in_two_sectors_is_listed_in_both(cfg, conn):
+    """All stocks page and stock header: a company is in every sector it has a business in."""
+    health = node(conn, "Healthcare")
+    ivd = node(conn, "Diagnostics", health)
+    chem = node(conn, "Chemicals")
+    crop = node(conn, "Crop Protection", chem)
+    path = write(cfg, conn, "TWOSEC", [
+        {"business_name": "Kits", "revenue_cr": 92.0, "is_main_business": True,
+         "path": [{"level": 1, "node_id": health, "name": "Healthcare"},
+                  {"level": 2, "node_id": ivd, "name": "Diagnostics"}]},
+        {"business_name": "Bio-pesticides", "revenue_cr": 8.0,
+         "path": [{"level": 1, "node_id": chem, "name": "Chemicals"},
+                  {"level": 2, "node_id": crop, "name": "Crop Protection"}]}])
+    assert importer.import_file(conn, path).status == "imported"
+    row = next(r for r in ui_data.all_stocks(conn)["rows"] if r["symbol"] == "TWOSEC")
+    assert row["sector"] == "Healthcare"                    # primary stays first
+    assert row["sectors"] == ["Healthcare", "Chemicals"]
+    assert [p["node_id"] for p in row["paths"]] == [ivd, crop]
+    cid = row["company_id"]
+    assert ui_data.company_header(conn, cid)["other_paths"] == ["Chemicals › Crop Protection"]

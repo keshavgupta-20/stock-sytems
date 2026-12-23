@@ -192,6 +192,8 @@ REASON_HELP = {
     "needs_owner": "The AI could not place a business in the sector tree with confidence.",
     "revenue_not_reconciled": "The business revenues do not add up to the company's total "
                               "revenue.",
+    "other_too_large": "Too much of the company's revenue would go to Other businesses (not "
+                       "split into named businesses).",
     "import_rejected": "The importer refused businesses_<FY>.json (format or tree error).",
 }
 
