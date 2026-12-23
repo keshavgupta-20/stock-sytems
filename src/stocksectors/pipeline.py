@@ -80,6 +80,73 @@ def repair_reset_imports(conn: sqlite3.Connection) -> list[str]:
     return fixed
 
 
+RESENT_STAGES = ("downloaded", "ocr_pending", "ocr_processing")
+
+
+def find_resent(conn: sqlite3.Connection) -> list[dict]:
+    """Reports the manifest path mix-up set back to 'downloaded' (and an extract run may
+    then have sent to the OCR workers again) although their work was already done:
+    - classified (company_links for the year) -> 'imported';
+    - pages_<FY>.txt written after the report file -> 'extracted' (or 'ai_done' when a
+      businesses_<FY>.json newer than the pages is there).
+    A report waiting for OCR only counts when every OCR job it has was planned after its
+    pages file was written (so it really was sent again)."""
+    from . import extract
+    cfg = get_config()
+    out = []
+    rows = conn.execute(
+        "SELECT p.company_id, p.fiscal_year, p.stage, c.symbol FROM pipeline_status p "
+        "JOIN companies c ON c.id = p.company_id WHERE p.stage IN (?, ?, ?)",
+        RESENT_STAGES).fetchall()
+    for r in rows:
+        cid, fy, symbol = r["company_id"], r["fiscal_year"], r["symbol"]
+        folder = cfg.paths.data / symbol
+        linked = conn.execute("SELECT 1 FROM company_links WHERE company_id = ? AND "
+                              "fiscal_year = ? LIMIT 1", (cid, fy)).fetchone() is not None
+        pages = folder / f"pages_{fy}.txt"
+        parts = extract.report_parts(folder, fy) if folder.exists() else []
+        done_at = pages.stat().st_mtime if pages.exists() else None
+        if not linked:
+            if done_at is None or any(p.stat().st_mtime > done_at for p in parts):
+                continue          # never extracted, or a newer report arrived since
+        if r["stage"] != "downloaded":
+            tasks = conn.execute("SELECT created_at FROM ocr_tasks WHERE company_id = ? AND "
+                                 "fiscal_year = ?", (cid, fy)).fetchall()
+            if not tasks:
+                continue
+            if done_at is not None and not linked:
+                import datetime as _dt
+                cut = _dt.datetime.fromtimestamp(done_at).isoformat(  # local, like db.now
+                    sep=" ", timespec="seconds")
+                if any((t["created_at"] or "") < cut for t in tasks):
+                    continue      # planned before the pages were written: not a re-send
+        if linked:
+            target = "imported"
+        else:
+            biz = folder / f"businesses_{fy}.json"
+            target = "ai_done" if biz.exists() and biz.stat().st_mtime >= done_at else "extracted"
+        out.append({"company_id": cid, "symbol": symbol, "fy": fy, "stage": r["stage"],
+                    "to": target, "pdf_gone": not parts})
+    return out
+
+
+def repair_resent(conn: sqlite3.Connection, items: list[dict]) -> int:
+    """Apply find_resent: restore each stage and drop its duplicate OCR jobs (a result
+    that still comes back for them is ignored)."""
+    for it in items:
+        db.set_stage(conn, it["company_id"], it["fy"], it["to"],
+                     f"Status restored: {it['to']} earlier (was sent again after a path "
+                     "mix-up)", None, commit=False)
+        if it["pdf_gone"]:
+            conn.execute("UPDATE pipeline_status SET report_deleted_at = COALESCE("
+                         "report_deleted_at, datetime('now')) WHERE company_id = ? AND "
+                         "fiscal_year = ?", (it["company_id"], it["fy"]))
+        conn.execute("DELETE FROM ocr_tasks WHERE company_id = ? AND fiscal_year = ? AND "
+                     "mode = 'extract'", (it["company_id"], it["fy"]))
+    conn.commit()
+    return len(items)
+
+
 def sync_manifest(conn: sqlite3.Connection, manifest_path: Path | None = None,
                   symbols: set[str] | None = None) -> dict[str, int]:
     """Copy manifest.csv results into pipeline_status.

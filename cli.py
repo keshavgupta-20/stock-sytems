@@ -632,6 +632,42 @@ def cmd_vacuum(args) -> int:
     return 0
 
 
+def cmd_repair_status(args) -> int:
+    """List (or with --apply restore) reports that were already extracted or imported but
+    were set back to 'downloaded' by the manifest path mix-up and maybe sent to OCR again."""
+    from collections import Counter
+    from stocksectors import db, pipeline
+    from stocksectors.config import get_config
+    conn = db.connect(get_config().db_path)
+    try:
+        items = pipeline.find_resent(conn)
+        print(f"{len(items)} report(s) to put back: "
+              + ", ".join(f"{k} {v}" for k, v in Counter(
+                  f"{i['stage']} -> {i['to']}" for i in items).items()))
+        for i in items[:20]:
+            print(f"  {i['symbol']} {i['fy']}: {i['stage']} -> {i['to']}")
+        if len(items) > 20:
+            print(f"  ... and {len(items) - 20} more")
+        if not args.apply:
+            if items:
+                print("Nothing changed. Run again with --apply to restore them.")
+            return 0
+        if items and jobs_running(conn):
+            print("A job is running: stop it first (Jobs page), then run this again.")
+            return 1
+        pipeline.repair_resent(conn, items)
+        print(f"Restored {len(items)}; their duplicate OCR jobs were dropped.")
+        return 0
+    finally:
+        conn.close()
+
+
+def jobs_running(conn) -> bool:
+    """A job of the API (fetch, extract...) is running: it may be using these reports."""
+    return conn.execute("SELECT 1 FROM processing_runs WHERE status = 'running' "
+                        "LIMIT 1").fetchone() is not None
+
+
 def cmd_ocr(args) -> int:
     """Remote OCR (ocr.backend: azure): status, finish waiting reports, retry failures."""
     import json as _json
@@ -790,6 +826,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-record", action="store_true",
                     help="do not write the one-line record to logs/purge.log")
     add("vacuum", cmd_vacuum, "compact the database file", common=False)
+    sp = add("repair-status", cmd_repair_status,
+             "put back reports a path mix-up sent to extraction again", common=False)
+    sp.add_argument("--apply", action="store_true", help="change them (default: only list)")
     sp = add("ocr", cmd_ocr, "remote OCR workers: status / drain / retry-failed", common=False)
     sp.add_argument("action", nargs="?", default="status",
                     choices=["status", "drain", "retry-failed"])
