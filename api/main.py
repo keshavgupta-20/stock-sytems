@@ -383,20 +383,39 @@ def company_list(conn=Depends(get_read_conn)):
 
 
 # ------------------------------------------------------------------ dashboard
+_WORK_COUNTS: dict[tuple, tuple[float, int, int]] = {}
+WORK_COUNTS_TTL = 30.0  # seconds
+
+
+def _work_counts(conn) -> tuple[int, int]:
+    """(reports to extract, files to import) for the dashboard buttons. Counting means
+    checking every folder in data/ (seconds with thousands of stocks), so the counts are
+    kept for WORK_COUNTS_TTL seconds; the jobs themselves always recount."""
+    import time
+    cfg = get_config()
+    key = (str(cfg.paths.db), str(cfg.paths.data))
+    hit = _WORK_COUNTS.get(key)
+    if hit and time.monotonic() - hit[0] < WORK_COUNTS_TTL:
+        return hit[1], hit[2]
+    counts = (len(ui_data.downloaded_targets(conn)), len(importer.files_to_import(conn)))
+    _WORK_COUNTS[key] = (time.monotonic(), *counts)
+    return counts
+
+
 @app.get("/api/dashboard")
 def dashboard(conn=Depends(get_read_conn)):
     """Both years on one page: stage counts per year and sector growth."""
     years = list(get_config().years)
     counts = {y: dict(zip(*[ui_data.stage_counts(conn, y)[c] for c in ("stage", "count")]))
               for y in years}
+    to_extract, to_import = _work_counts(conn)
     return clean({"years": years, "metrics": ui_data.dashboard_metrics(conn, years[0]),
                   "stage_counts": [{"stage": st, **{y: counts[y].get(st, 0) for y in years}}
                                    for st in pipeline.STAGES],
                   "sectors": ui_data.sector_growth(conn),
                   "latest_imports": ui_data.latest_imports(conn, 10),
                   "alerts": ui_data.alerts(conn, 20),
-                  "to_extract": len(ui_data.downloaded_targets(conn)),
-                  "to_import": len(importer.files_to_import(conn))})
+                  "to_extract": to_extract, "to_import": to_import})
 
 
 @app.get("/api/report.xlsx")

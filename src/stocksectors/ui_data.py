@@ -300,17 +300,29 @@ def node_companies(conn: sqlite3.Connection, node_id: int, fy: str,
 
 # ------------------------------------------------------------------ both years together
 def _per_company(pairs: pd.DataFrame) -> dict[tuple[int, int], dict]:
-    """(ancestor node, company) -> revenue, previous-year revenue, share, growth, role."""
+    """(ancestor node, company) -> revenue, previous-year revenue, share, growth, role.
+    One vectorized groupby (a Python loop per group took over a second on the full data)."""
     out: dict[tuple[int, int], dict] = {}
     if pairs.empty:
         return out
-    for (anc, cid), g in pairs.groupby(["anc", "company_id"]):
+    p = pairs.copy()
+    both = p["revenue_cr"].notna() & p["revenue_prev_cr"].notna()
+    p["cur_b"] = p["revenue_cr"].where(both, 0.0)       # like-for-like: rows with both years
+    p["prev_b"] = p["revenue_prev_cr"].where(both, 0.0)
+    p["role"] = p["role"].fillna("Unknown")
+    p["rank"] = p["role"].map(ROLE_ORDER).fillna(9)
+    p = p.sort_values("rank", kind="stable")             # first row per group = main role
+    g = p.groupby(["anc", "company_id"], sort=False)
+    agg = g.agg(symbol=("symbol", "first"), name=("company", "first"), role=("role", "first"),
+                cur_b=("cur_b", "sum"), prev_b=("prev_b", "sum"))
+    agg["share"] = g["revenue_share"].sum(min_count=1)
+    agg["rev"] = g["revenue_cr"].sum(min_count=1)
+    agg["prev"] = g["revenue_prev_cr"].sum(min_count=1)
+    for (anc, cid), r in zip(agg.index, agg.itertuples(index=False)):
         out[(int(anc), int(cid))] = {
-            "symbol": g["symbol"].iloc[0], "name": g["company"].iloc[0],
-            "share": g["revenue_share"].sum(min_count=1), "rev": g["revenue_cr"].sum(min_count=1),
-            "prev": g["revenue_prev_cr"].sum(min_count=1),
-            "cur_series": g["revenue_cr"], "prev_series": g["revenue_prev_cr"],
-            "role": min(g["role"].fillna("Unknown"), key=lambda r: ROLE_ORDER.get(r, 9))}
+            "symbol": r.symbol, "name": r.name, "share": r.share, "rev": r.rev, "prev": r.prev,
+            "growth": round((r.cur_b / r.prev_b - 1) * 100, 1) if r.prev_b > 0 else None,
+            "role": r.role}
     return out
 
 
@@ -325,7 +337,7 @@ def _combine(new: dict | None, old: dict | None) -> dict:
     rev_old = _nan(old["rev"]) if old else None
     if rev_old is None and new:
         rev_old = _nan(new["prev"])
-    growth = _growth(new["cur_series"], new["prev_series"]) if new else None
+    growth = new["growth"] if new else None
     if growth is None and rev_new is not None and rev_old:
         growth = round((rev_new / rev_old - 1) * 100, 1)
     return {"revenue_new": rev_new, "revenue_old": rev_old, "growth_pct": growth,
