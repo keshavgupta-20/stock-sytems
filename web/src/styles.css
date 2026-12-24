@@ -179,6 +179,9 @@ th.sortable { cursor: pointer; user-select: none; } th.sortable:hover { color: v
 .year-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .note { padding: 6px 0; border-bottom: 1px solid #f0f1f3; }
 .hold { border-left: 4px solid var(--orange); display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+/* hundreds of cards: the browser draws only those near the screen (not while one is in use, so
+   its drop-downs are never cut off) */
+.hold:not(:focus-within) { content-visibility: auto; contain-intrinsic-size: auto 260px; }
 .hold.blocked { border-left-color: var(--red); } .hold.retrying { border-left-color: var(--accent); }
 .hold.resolved, .hold.skipped { border-left-color: var(--border); opacity: .8; }
 .hold-detail { white-space: pre-wrap; font-size: 13px; }

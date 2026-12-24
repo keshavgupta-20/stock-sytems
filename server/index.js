@@ -56,6 +56,9 @@ app.use(createProxyMiddleware({
   timeout: 0,
   on: {
     proxyRes: (proxyRes) => {
+      // the backend hop closes after each answer; the browser's connection must stay open,
+      // or every request pays for a new one
+      delete proxyRes.headers.connection;
       if (String(proxyRes.headers["content-type"] || "").startsWith("text/event-stream")) {
         proxyRes.headers["cache-control"] = "no-cache";
         proxyRes.headers["x-accel-buffering"] = "no";
@@ -90,3 +93,12 @@ server.on("error", (err) => {
   if (api && !api.killed) api.kill();
   process.exit(1);
 });
+// Windows tries ::1 first for "localhost" and waits ~0.2 s before falling back to 127.0.0.1:
+// answer on both loopback addresses (still this computer only).
+if (HOST === "127.0.0.1") {
+  const server6 = app.listen(PORT, "::1");
+  server6.on("error", (err) => {
+    console.warn(`Not listening on [::1]:${PORT} (${err.code || err.message}); ` +
+                 `http://127.0.0.1:${PORT} still works.`);
+  });
+}

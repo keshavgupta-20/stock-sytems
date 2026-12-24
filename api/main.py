@@ -16,12 +16,13 @@ import os
 import sys
 import filecmp
 import tempfile
+import threading
 import uuid
 
 import pymupdf
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -355,6 +356,50 @@ def _queue_lines() -> int:
     return _queue_cache["n"]
 
 
+class _ReadCache:
+    """Finished JSON answers of the big read-only pages, reused until the database changes.
+
+    SQLite's data_version changes whenever another connection commits, so one idle read-only
+    connection per database tells whether an answer is still current. The version is read
+    before computing: a commit during the computation makes the next request compute again."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._path: str | None = None
+        self._conn = None
+        self._answers: dict[str, tuple[int, bytes]] = {}
+        self._busy: dict[str, threading.Lock] = {}
+
+    def _version(self) -> int:
+        path = str(get_config().db_path)
+        with self._lock:
+            if path != self._path:
+                if self._conn is not None:
+                    self._conn.close()
+                self._answers.clear()
+                self._conn = db.connect(path, check_same_thread=False, readonly=True)
+                self._path = path
+            return self._conn.execute("PRAGMA data_version").fetchone()[0]
+
+    def get(self, key: str, compute: Callable[[], Any]) -> bytes:
+        with self._lock:
+            busy = self._busy.setdefault(key, threading.Lock())
+        with busy:   # the same page asked twice at once is computed once
+            version = self._version()
+            hit = self._answers.get(key)
+            if hit is None or hit[0] != version:
+                hit = (version, JSONResponse(clean(compute())).body)
+                self._answers[key] = hit
+            return hit[1]
+
+
+_read_cache = _ReadCache()
+
+
+def _cached(key: str, compute: Callable[[], Any]) -> Response:
+    return Response(_read_cache.get(key, compute), media_type="application/json")
+
+
 @app.get("/api/meta")
 def meta(conn=Depends(get_read_conn)):
     cfg = get_config()
@@ -374,12 +419,12 @@ def meta(conn=Depends(get_read_conn)):
 @app.get("/api/stocks")
 def stocks(conn=Depends(get_read_conn)):
     """Every company in one list, whatever its sector (All stocks page)."""
-    return clean(ui_data.all_stocks(conn))
+    return _cached("stocks", lambda: ui_data.all_stocks(conn))
 
 
 @app.get("/api/companies")
 def company_list(conn=Depends(get_read_conn)):
-    return clean(ui_data.company_options(conn))
+    return _cached("companies", lambda: ui_data.company_options(conn))
 
 
 # ------------------------------------------------------------------ dashboard
@@ -405,17 +450,20 @@ def _work_counts(conn) -> tuple[int, int]:
 @app.get("/api/dashboard")
 def dashboard(conn=Depends(get_read_conn)):
     """Both years on one page: stage counts per year and sector growth."""
-    years = list(get_config().years)
-    counts = {y: dict(zip(*[ui_data.stage_counts(conn, y)[c] for c in ("stage", "count")]))
-              for y in years}
-    to_extract, to_import = _work_counts(conn)
-    return clean({"years": years, "metrics": ui_data.dashboard_metrics(conn, years[0]),
-                  "stage_counts": [{"stage": st, **{y: counts[y].get(st, 0) for y in years}}
-                                   for st in pipeline.STAGES],
-                  "sectors": ui_data.sector_growth(conn),
-                  "latest_imports": ui_data.latest_imports(conn, 10),
-                  "alerts": ui_data.alerts(conn, 20),
-                  "to_extract": to_extract, "to_import": to_import})
+    def compute():
+        years = list(get_config().years)
+        counts = {y: dict(zip(*[ui_data.stage_counts(conn, y)[c] for c in ("stage", "count")]))
+                  for y in years}
+        return {"years": years, "metrics": ui_data.dashboard_metrics(conn, years[0]),
+                "stage_counts": [{"stage": st, **{y: counts[y].get(st, 0) for y in years}}
+                                 for st in pipeline.STAGES],
+                "sectors": ui_data.sector_growth(conn),
+                "latest_imports": ui_data.latest_imports(conn, 10),
+                "alerts": ui_data.alerts(conn, 20)}
+    page = json.loads(_read_cache.get("dashboard", compute))
+    # files on disk, not only the database: counted apart
+    page["to_extract"], page["to_import"] = _work_counts(conn)
+    return page
 
 
 @app.get("/api/report.xlsx")
@@ -431,19 +479,24 @@ def report_xlsx(fy: str | None = None, conn=Depends(get_read_conn)):
 def tree(conn=Depends(get_read_conn)):
     """Every approved node with companies, revenue of both years and growth
     (the client builds the tree)."""
-    t = ui_data.tree_combined(conn)
-    parents = {n["parent_id"] for n in t["nodes"] if n["parent_id"] is not None}
-    aliases = ui_data.node_aliases(conn)
-    for n in t["nodes"]:
-        n["has_children"] = n["node_id"] in parents
-        n["aliases"] = aliases.get(n["node_id"], [])
-    return clean(t)
+    def compute():
+        t = ui_data.tree_combined(conn)
+        parents = {n["parent_id"] for n in t["nodes"] if n["parent_id"] is not None}
+        aliases = ui_data.node_aliases(conn)
+        for n in t["nodes"]:
+            n["has_children"] = n["node_id"] in parents
+            n["aliases"] = aliases.get(n["node_id"], [])
+        return t
+    return _cached("tree", compute)
 
 
 @app.get("/api/tree/companies")
 def tree_companies(min_share: float = 0.0, conn=Depends(get_read_conn)):
     """The stocks of every leaf node in one call: {node_id: [company rows]} (B5)."""
-    return clean({str(k): v for k, v in ui_data.leaf_companies_combined(conn, min_share).items()})
+    def compute():
+        return {str(k): v for k, v in ui_data.leaf_companies_combined(conn, min_share).items()}
+    # only the page's own request is kept: other min_share values would pile up
+    return clean(compute()) if min_share else _cached("tree/companies", compute)
 
 
 @app.get("/api/tree/nodes/{node_id}")

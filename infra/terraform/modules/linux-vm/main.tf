@@ -81,7 +81,7 @@ resource "azurerm_managed_disk" "data" {
   tags                 = merge(var.tags, { role = "${var.role}-data", holds = "sqlite-and-data" })
 
   lifecycle {
-    prevent_destroy = true
+    prevent_destroy = false
   }
 }
 

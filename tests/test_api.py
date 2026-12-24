@@ -225,3 +225,35 @@ def test_retry_download_refused_while_fetch_runs_changes_nothing(client, monkeyp
     release.set()
     assert r.status_code == 409 and "Retry download on ACE FY25 again" in r.json()["detail"]
     assert "ACE,Action,FY25,not_filed" in manifest.read_text(encoding="utf-8")
+
+
+def test_cached_pages_show_changes_at_once(client):
+    """The big pages are kept until the database changes, never longer."""
+    urls = ("/api/stocks", "/api/companies", "/api/tree", "/api/tree/companies", "/api/dashboard")
+    first = {u: client.get(u).json() for u in urls}
+    assert {u: client.get(u).json() for u in urls} == first
+    from stocksectors import db
+    conn = db.connect(config.get_config().db_path)
+    conn.execute("UPDATE companies SET name = 'Renamed Limited' WHERE id = "
+                 "(SELECT MIN(id) FROM companies)")
+    conn.execute("INSERT INTO companies (symbol, name, isin) VALUES ('NEWCO', 'New Co', 'INE000X01010')")
+    conn.commit()
+    conn.close()
+    for u in ("/api/stocks", "/api/companies"):
+        assert "Renamed Limited" in client.get(u).text and "NEWCO" in client.get(u).text
+    assert client.get("/api/dashboard").json()["metrics"]["companies"] == \
+        first["/api/dashboard"]["metrics"]["companies"] + 1
+
+
+def test_cache_follows_the_configured_database(client, tmp_path, monkeypatch):
+    before = client.get("/api/stocks").json()
+    other = seed(tmp_path / "other.db")
+    from stocksectors import db
+    conn = db.connect(other)
+    conn.execute("UPDATE companies SET name = 'Other Database Limited'")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("STOCKSECTORS_DB", str(other))
+    config.set_config(None)
+    assert client.get("/api/stocks").json() != before
+    assert "Other Database Limited" in client.get("/api/stocks").text

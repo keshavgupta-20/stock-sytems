@@ -16,6 +16,7 @@ already open (after the owner's replacement) raises the attempt and sets ``block
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -723,7 +724,7 @@ def set_sectors(conn: sqlite3.Connection, symbol: str, fy: str, source: Path | s
 LATER_STAGES = ("extracted", "needs_ocr", "queued_ai", "ai_done", "imported", "import_failed")
 
 
-def file_time(path: Path) -> float:
+def file_time(path: Path | os.DirEntry) -> float:
     """When a file arrived: the later of its modified time and its creation time (a copy
     made in Explorer keeps the original modified time, but gets a new creation time)."""
     st = path.stat()
@@ -773,6 +774,18 @@ def new_report_file(conn: sqlite3.Connection, symbol: str, fy: str) -> str | Non
     return None
 
 
+def _nothing_new(files: dict[str, os.DirEntry], fy: str, stage: str | None, held: bool) -> bool:
+    """Quick answer from one folder listing: True only when new_report_file() would surely
+    return None (no report file, or extracted from this very file). Anything else is left
+    to new_report_file()."""
+    reports = [e for name, e in files.items() if name.startswith(f"annual_report_{fy}")]
+    if not reports:
+        return True
+    pages = files.get(f"pages_{fy}.txt")
+    return (not held and stage in LATER_STAGES and pages is not None
+            and max(file_time(e) for e in reports) <= pages.stat().st_mtime)
+
+
 def new_report_files(conn: sqlite3.Connection, symbols: set[str] | None = None,
                      years: list[str] | None = None) -> list[tuple[str, str, str]]:
     """(symbol, fy, why) for every report PDF in data/ that the pipeline has not used."""
@@ -780,11 +793,21 @@ def new_report_files(conn: sqlite3.Connection, symbols: set[str] | None = None,
     out = []
     if not cfg.paths.data.exists():
         return out
-    for folder in sorted(p for p in cfg.paths.data.iterdir() if p.is_dir()):
+    stages = {(r[0], r[1]): r[2] for r in conn.execute(
+        "SELECT c.symbol, p.fiscal_year, p.stage FROM pipeline_status p "
+        "JOIN companies c ON c.id = p.company_id")}
+    held = {(r["symbol"], r["fy"]) for r in list_holds(conn)}
+    with os.scandir(cfg.paths.data) as it:
+        folders = sorted((e for e in it if e.is_dir()), key=lambda e: e.name)
+    for folder in folders:
         sym = folder.name.upper()
         if symbols and sym not in symbols:
             continue
+        with os.scandir(folder.path) as it:
+            files = {e.name: e for e in it if e.name.startswith(("annual_report_", "pages_"))}
         for fy in years or cfg.years:
+            if _nothing_new(files, fy, stages.get((sym, fy)), (sym, fy) in held):
+                continue
             why = new_report_file(conn, sym, fy)
             if why:
                 out.append((sym, fy, why))
